@@ -4,6 +4,7 @@ import { formatMoney, formatTransactionReason } from '../format';
 
 import { buildDocumentHtml, createHiddenPrintFrame, escapeHtml, printAndClose } from './customerInvoice/shared';
 import { STATEMENT_EPSILON, getStatementCustomerDetail, type StatementCustomer } from '../customerStatement';
+import { normalizeDisplayBaseUnit } from '../format';
 
 const PAYMENT_EPSILON = 0.01;
 
@@ -16,15 +17,6 @@ const normalizeAddressLine = (...parts: unknown[]) =>
     .replace(/\s*,\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
-
-const normalizeDisplayBaseUnit = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-};
 
 const normalizeStatusLabel = (value: unknown) => {
   const normalized = String(value || '').trim().toLowerCase();
@@ -363,41 +355,6 @@ const renderBatchOverviewSection = (
             .join('')}
         </tbody>
       </table>
-    </div>
-  </section>
-`;
-
-const renderCustomerGroupHeader = (customer: CustomerInvoicesBatchCustomer) => `
-  <section class="sheet customer-group-sheet">
-    <div class="customer-group-card">
-      <div>
-        <p class="label">Клиент</p>
-        <p class="value">${escapeHtml(customer.name)}</p>
-        <p class="subvalue">${escapeHtml(customer.phone || 'Нет телефона')}</p>
-        <p class="subvalue">Накладные: ${escapeHtml(customer.invoices.map((entry) => `#${entry.invoice?.id}`).join(', '))}</p>
-      </div>
-      <div class="customer-group-grid">
-        <div class="customer-group-stat">
-          <span class="customer-group-stat-label">Номера накладных</span>
-          <strong>${escapeHtml(customer.invoices.map((entry) => `#${entry.invoice?.id}`).join(', '))}</strong>
-        </div>
-        <div class="customer-group-stat">
-          <span class="customer-group-stat-label">Купил всего</span>
-          <strong>${escapeHtml(formatMoney(customer.purchasedTotal))}</strong>
-        </div>
-        <div class="customer-group-stat">
-          <span class="customer-group-stat-label">Оплатил всего</span>
-          <strong>${escapeHtml(formatMoney(customer.paidTotal))}</strong>
-        </div>
-        <div class="customer-group-stat">
-          <span class="customer-group-stat-label">Долг</span>
-          <strong>${escapeHtml(formatMoney(customer.debtTotal))}</strong>
-        </div>
-        <div class="customer-group-stat">
-          <span class="customer-group-stat-label">Статус оплаты</span>
-          <strong>${escapeHtml(normalizeStatusLabel(customer.statusLabel))}</strong>
-        </div>
-      </div>
     </div>
   </section>
 `;

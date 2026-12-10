@@ -87,7 +87,7 @@ app.use('/api/staff', authenticate, staffOnly, staffRoutes);
 app.use('/api/cash', authenticate, staffOnly, cashRoutes);
 app.get('/api/health', (req, res) => res.status(200).json({ status: 'ok' }));
 
-import { uploadImage } from './middlewares/upload.middleware.js';
+import { uploadImage, verifyUploadedImage } from './middlewares/upload.middleware.js';
 import { resizeUploadedImage } from './utils/image-resize.js';
 app.post('/api/upload', authenticate, staffOnly, (req, res, next) => {
   uploadImage.single('photo')(req, res, async (err: any) => {
@@ -95,6 +95,11 @@ app.post('/api/upload', authenticate, staffOnly, (req, res, next) => {
       return res.status(400).json({ error: err.message || 'Ошибка загрузки файла' });
     }
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+    // The declared type is the client's word: the file's own bytes must agree.
+    if (!(await verifyUploadedImage(req.file))) {
+      return res.status(400).json({ error: 'Файл не является изображением (JPEG, PNG, WEBP, GIF).' });
+    }
 
     try {
       await resizeUploadedImage(req.file.path, req.file.mimetype);

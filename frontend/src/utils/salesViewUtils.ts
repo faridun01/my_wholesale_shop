@@ -1,20 +1,14 @@
 import { decimal } from './financial';
-import { formatCount, roundMoney } from './format';
+import { formatCount, normalizeDisplayBaseUnit, normalizeDisplayPackageName, roundMoney } from './format';
+import { getDefaultPackaging } from './productsViewUtils';
+
+// Shared helpers, re-exported for the sales screens that import them from here.
+export { getDefaultPackaging, normalizeDisplayBaseUnit, normalizeDisplayPackageName };
 import { formatProductName } from './productName';
 import type { EditProductOption, ReturnInvoiceItem } from '../components/sales/salesTypes';
 
 export const SALES_PAYMENT_EPSILON = 0;
 
-export const normalizeProductSearchValue = (value: unknown) => formatProductName(value).toLowerCase();
-
-export const normalizeDisplayBaseUnit = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-};
 
 export const normalizePackagings = (product: any) =>
   Array.isArray(product?.packagings)
@@ -28,11 +22,6 @@ export const normalizePackagings = (product: any) =>
         }))
         .filter((entry: any) => entry.id > 0 && entry.packageName && entry.unitsPerPackage > 0)
     : [];
-
-export const getDefaultPackaging = (
-  packagings: Array<{ id: number; isDefault?: boolean; unitsPerPackage?: number; packageName?: string; baseUnitName?: string }>,
-) =>
-  packagings.find((entry) => entry.isDefault) || packagings[0] || null;
 
 export const getProductStockParts = (product: EditProductOption) => {
   const totalStock = Math.max(0, Number(product?.stock || 0));
@@ -91,7 +80,7 @@ export function getInvoiceNetAmount(invoice: any) {
   return roundMoney(Math.max(0, calculatedNet));
 }
 
-export function getEffectiveStatus(invoice: any, epsilon = SALES_PAYMENT_EPSILON) {
+export function getEffectiveStatus(invoice: any) {
   if (invoice?.cancelled) {
     return 'cancelled';
   }
@@ -173,11 +162,6 @@ export const getInvoiceReturnPaymentAdjustments = (invoice: any) => {
 
 // Goods returns do not create transferable credit. Kept as a compatibility helper.
 export const getInvoiceCustomerCredit = (_invoice: any) => 0;
-
-export const normalizeDisplayPackageName = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  return normalized || 'уп';
-};
 
 export const getReturnItemPackaging = (item: any) => {
   const unitsPerPackage = Math.max(0, Number(item?.unitsPerPackageSnapshot ?? item?.unitsPerPackage ?? 0));
@@ -263,12 +247,11 @@ export const getInvoiceItemQuantityParts = (item: any) => {
   };
 };
 
-export const isInvoicePaidInFull = (invoice: any, epsilon = SALES_PAYMENT_EPSILON) =>
-  getEffectiveStatus(invoice, epsilon) === 'paid';
+export const isInvoicePaidInFull = (invoice: any) => getEffectiveStatus(invoice) === 'paid';
 
 export const isPaymentActionDisabled = (invoice: any, epsilon = SALES_PAYMENT_EPSILON) =>
   Boolean(invoice?.cancelled) ||
-  isInvoicePaidInFull(invoice, epsilon) ||
+  isInvoicePaidInFull(invoice) ||
   getInvoiceBalance(invoice) <= epsilon;
 
 export const isReturnActionDisabled = (invoice: any, epsilon = SALES_PAYMENT_EPSILON) =>

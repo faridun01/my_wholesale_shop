@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { m, AnimatePresence } from 'motion/react';
 import { AlertTriangle, Trash2, AlertCircle, X, Loader2 } from 'lucide-react';
 import { clsx } from 'clsx';

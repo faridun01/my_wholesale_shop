@@ -2,8 +2,6 @@ import { decimal } from '../utils/financial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import {
-  ChevronRight,
-  Filter,
   Layers,
   LayoutGrid,
   List,
@@ -11,7 +9,6 @@ import {
   Plus,
   Search,
   ShoppingCart,
-  Tag,
   Warehouse,
   X,
 } from 'lucide-react';
@@ -25,21 +22,15 @@ import { formatMoney } from '../utils/format';
 import { handleBrokenImage, resolveMediaUrl } from '../utils/media';
 import { formatProductName } from '../utils/productName';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
+import { normalizeDisplayBaseUnit } from '../utils/format';
+import { getDefaultPackaging } from '../utils/productsViewUtils';
 
-const shell = (...classNames: Array<string | false | null | undefined>) => classNames.filter(Boolean).join(' ');
 const getStoredWarehouseId = () =>
   typeof window === 'undefined'
     ? ''
     : sessionStorage.getItem('pos_warehouse_session') || localStorage.getItem('pos_warehouse_session') || '';
 
 type PackagingOption = { id: number; packageName: string; baseUnitName: string; unitsPerPackage: number; isDefault?: boolean };
-
-const normalizeDisplayBaseUnit = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) return 'шт';
-  return normalized;
-};
 
 const normalizePackagings = (product: any): PackagingOption[] =>
   Array.isArray(product?.packagings)
@@ -53,8 +44,6 @@ const normalizePackagings = (product: any): PackagingOption[] =>
         }))
         .filter((entry: PackagingOption) => entry.id > 0 && entry.packageName && entry.unitsPerPackage > 0)
     : [];
-
-const getDefaultPackaging = (packagings: PackagingOption[]) => packagings.find((entry) => entry.isDefault) || packagings[0] || null;
 
 const getProductStockParts = (product: any) => {
   const packagings = normalizePackagings(product);
@@ -96,7 +85,6 @@ export default function CatalogView() {
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const [cartNotice, setCartNotice] = useState<{ productName: string; count: number } | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const navigate = useNavigate();
@@ -169,7 +157,6 @@ export default function CatalogView() {
 
   const handleProductClick = (product: any) => {
     setSelectedProduct(product);
-    setMobileActionsOpen(false);
     setShowDetails(true);
   };
 

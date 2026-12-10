@@ -289,10 +289,7 @@ router.post('/:id/cancel', async (req: AuthRequest, res, next) => {
 
     const userId = req.user!.id;
     const invoiceId = Number(req.params.id);
-    // Only a full admin may force past the payment/return safety guard — a
-    // canCancelInvoices grant covers ordinary cancellation, not overriding it.
-    const force = access.isAdmin && String(req.query.force || '').toLowerCase() === 'true';
-    const result = await InvoiceService.cancelInvoice(invoiceId, userId, { force });
+    const result = await InvoiceService.cancelInvoice(invoiceId, userId);
 
     await AuditService.log({
       userId,
@@ -300,7 +297,6 @@ router.post('/:id/cancel', async (req: AuthRequest, res, next) => {
       entity: 'Invoice',
       entityId: invoiceId,
       ipAddress: req.ip,
-      details: { forced: force },
     });
 
     res.json(result);
@@ -365,10 +361,7 @@ router.delete('/:id', async (req: AuthRequest, res, next) => {
     }
 
     if (!invoice.cancelled) {
-      // Only a full admin may force past the payment/return safety guard — a
-      // canCancelInvoices grant covers ordinary cancellation, not overriding it.
-      const force = access.isAdmin && String(req.query.force || '').toLowerCase() === 'true';
-      await InvoiceService.cancelInvoice(invoiceId, req.user!.id, { force });
+      await InvoiceService.cancelInvoice(invoiceId, req.user!.id);
     }
 
     res.json({ success: true });

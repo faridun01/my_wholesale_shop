@@ -22,14 +22,6 @@ export type DebtCustomer = {
   last_purchase_at?: string | null;
 };
 
-export type CustomerDebtSummary = {
-  totalDebt: number;
-  totalPaid: number;
-  fullyPaidCount: number;
-  partialCount: number;
-  unpaidCount: number;
-};
-
 const PAYMENT_EPSILON = 0;
 
 export const customerPaymentStatusMeta: Record<CustomerPaymentStatus, { label: string; badgeVariant: 'success' | 'warning' | 'danger' }> = {
@@ -148,39 +140,6 @@ export function customerMatchesPaymentFilter(customer: DebtCustomer, filter: Cus
   }
 
   return getCustomerPaymentStatus(customer) === filter;
-}
-
-export function buildCustomerDebtSummary(customers: DebtCustomer[]): CustomerDebtSummary {
-  return customers.reduce<CustomerDebtSummary>(
-    (summary, customer) => {
-      const debt = getCustomerDebtTotal(customer);
-      const paid = getCustomerPaidTotal(customer);
-
-      summary.totalDebt = decimal(summary.totalDebt).plus(decimal(debt)).toNumber();
-      summary.totalPaid = decimal(summary.totalPaid).plus(decimal(paid)).toNumber();
-
-      if (customerMatchesPaymentFilter(customer, 'paid')) {
-        summary.fullyPaidCount += 1;
-      }
-
-      if (customerMatchesPaymentFilter(customer, 'partial')) {
-        summary.partialCount += 1;
-      }
-
-      if (customerMatchesPaymentFilter(customer, 'unpaid')) {
-        summary.unpaidCount += 1;
-      }
-
-      return summary;
-    },
-    {
-      totalDebt: 0,
-      totalPaid: 0,
-      fullyPaidCount: 0,
-      partialCount: 0,
-      unpaidCount: 0,
-    },
-  );
 }
 
 export const customerSortOptions = [

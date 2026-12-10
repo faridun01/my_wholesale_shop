@@ -116,7 +116,6 @@ export default function ProductsCatalogSection({
         isAdmin={isAdmin}
         isAggregateMode={isAggregateMode}
         canTransferProducts={canTransferProducts}
-        selectedWarehouseId={selectedWarehouseId}
         currentPage={currentPage}
         pageSize={pageSize}
         expandedMobileActionsId={expandedMobileActionsId}

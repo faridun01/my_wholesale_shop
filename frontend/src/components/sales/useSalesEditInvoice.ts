@@ -4,14 +4,13 @@ import React, { useState } from 'react';
 import toast from 'react-hot-toast';
 import client from '../../api/client';
 import { getProducts } from '../../api/products.api';
-import { ceilMoney, parseMoneyInput, roundMoney, toFixedNumber } from '../../utils/format';
+import { parseMoneyInput, roundMoney, toFixedNumber } from '../../utils/format';
 import { formatProductName } from '../../utils/productName';
 import {
   SALES_PAYMENT_EPSILON,
   getDefaultPackaging,
   normalizeDisplayBaseUnit,
   normalizePackagings,
-  normalizeProductSearchValue,
 } from '../../utils/salesViewUtils';
 import type { EditInvoiceItem, EditProductOption } from './salesTypes';
 
@@ -41,7 +40,6 @@ const useSalesEditInvoice = ({
   const [openEditProductMenuKey, setOpenEditProductMenuKey] = useState<string | null>(null);
   const [editProductMenuSearch, setEditProductMenuSearch] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
-  const [isEditItemsDirty, setIsEditItemsDirty] = useState(false);
 
   const closeEditModal = () => {
     setShowEditModal(false);
@@ -52,7 +50,6 @@ const useSalesEditInvoice = ({
     setEditInvoiceSearch('');
     setOpenEditProductMenuKey(null);
     setEditProductMenuSearch('');
-    setIsEditItemsDirty(false);
   };
 
   const canEditInvoice = (invoice: any) => {
@@ -202,27 +199,6 @@ const useSalesEditInvoice = ({
   const getEditProductMeta = (productId: number | '') =>
     editProducts.find((product) => Number(product.id) === Number(productId));
 
-  const findEditProductBySearch = (value: string) => {
-    const normalized = normalizeProductSearchValue(value);
-    if (!normalized) {
-      return null;
-    }
-
-    return (
-      editProducts.find((product) => normalizeProductSearchValue(product.name) === normalized) ||
-      editProducts.find((product) => normalizeProductSearchValue(product.rawName) === normalized) ||
-      editProducts.find((product) => normalizeProductSearchValue(product.name).includes(normalized)) ||
-      editProducts.find((product) => normalizeProductSearchValue(product.rawName).includes(normalized)) ||
-      null
-    );
-  };
-
-  const updateEditInvoiceItem = (key: string, patch: Partial<EditInvoiceItem>) => {
-    setEditInvoiceItems((current) =>
-      current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
-    );
-  };
-
   const getEditItemPackaging = (item: EditInvoiceItem) =>
     (Array.isArray(item.packagings) ? item.packagings : []).find((entry) => Number(entry.id) === Number(item.selectedPackagingId)) || null;
 
@@ -335,7 +311,6 @@ const useSalesEditInvoice = ({
   };
 
   const updateNormalizedEditInvoiceItem = (key: string, patch: Partial<EditInvoiceItem>) => {
-    setIsEditItemsDirty(true);
     setEditInvoiceItems((current) =>
       current.map((item) => {
         if (item.key !== key) {
@@ -368,7 +343,6 @@ const useSalesEditInvoice = ({
   };
 
   const addEditInvoiceItem = () => {
-    setIsEditItemsDirty(true);
     setEditInvoiceItems((current) => [
       createEditInvoiceItem(),
       ...current,
@@ -376,7 +350,6 @@ const useSalesEditInvoice = ({
   };
 
   const removeEditInvoiceItem = (key: string) => {
-    setIsEditItemsDirty(true);
     setEditInvoiceItems((current) => current.filter((item) => item.key !== key));
   };
 
@@ -443,7 +416,6 @@ const useSalesEditInvoice = ({
             )
           : [],
       );
-      setIsEditItemsDirty(false);
       setShowEditModal(true);
     } catch (err) {
       toast.error('Ошибка при загрузке накладной');
@@ -573,10 +545,8 @@ const useSalesEditInvoice = ({
     openEditProductMenuKey,
     editProductMenuSearch,
     isSavingEdit,
-    isEditItemsDirty,
     filteredEditInvoiceItems,
     editInvoiceSubtotal,
-    editInvoiceDiscountAmount,
     editInvoiceNetAmount,
     setEditCustomerId,
     setEditDiscount,
@@ -587,8 +557,6 @@ const useSalesEditInvoice = ({
     canEditInvoice,
     getEditBlockedReason,
     getEditProductMeta,
-    findEditProductBySearch,
-    updateEditInvoiceItem,
     getEditItemPackaging,
     getEditItemDefaultBulkPackaging,
     getEditItemMaxAllowedQuantity,

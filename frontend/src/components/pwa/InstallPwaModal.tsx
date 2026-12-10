@@ -1,4 +1,3 @@
-import React from 'react';
 import { X, Share, PlusSquare, Smartphone, Monitor, Download, CheckCircle2 } from 'lucide-react';
 
 interface InstallPwaModalProps {

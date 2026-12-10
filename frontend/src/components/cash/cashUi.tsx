@@ -82,18 +82,6 @@ export function EmptyNote({ icon, title, text }: { icon?: React.ReactNode; title
   );
 }
 
-export function MoneyTile({ label, value, hint, tone = 'default' }: { label: string; value: unknown; hint?: string; tone?: 'default' | 'good' | 'warn' }) {
-  return (
-    <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-2xs">
-      <p className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className={clsx('mt-1 truncate font-mono text-base font-black tabular-nums sm:text-lg', tone === 'good' ? 'text-emerald-700' : tone === 'warn' ? 'text-amber-700' : 'text-slate-900')}>
-        {formatMoney(value)}
-      </p>
-      {hint && <p className="mt-0.5 truncate text-[11px] text-slate-500">{hint}</p>}
-    </div>
-  );
-}
-
 const STATUS: Record<string, { label: string; tone: string }> = {
   pending: { label: 'Ожидает подтверждения', tone: 'border-amber-200 bg-amber-50 text-amber-700' },
   confirmed: { label: 'Подтверждено', tone: 'border-emerald-200 bg-emerald-50 text-emerald-700' },

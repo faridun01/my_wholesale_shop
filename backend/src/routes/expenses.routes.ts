@@ -5,7 +5,7 @@ import { operationKey, requestHash, assertReplay, paymentMethod } from '../utils
 import { Router } from 'express';
 import prisma from '../db/prisma.js';
 import type { AuthRequest } from '../middlewares/auth.middleware.js';
-import { ensureWarehouseAccess, getAccessContext, getScopedWarehouseId } from '../utils/access.js';
+import { getAccessContext, getScopedWarehouseId } from '../utils/access.js';
 import { normalizeMoney, roundMoney } from '../utils/money.js';
 import { parsePaginationQuery, setPaginationHeaders } from '../utils/pagination.js';
 

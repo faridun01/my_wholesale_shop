@@ -10,7 +10,6 @@ import {
   Package,
   Settings,
   ShoppingBag,
-  ShoppingCart,
   UserCheck,
   Users,
   Wallet,

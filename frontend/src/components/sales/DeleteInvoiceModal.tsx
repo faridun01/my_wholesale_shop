@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { m, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
@@ -8,7 +8,6 @@ import {
   User,
   Building2,
   Calendar,
-  RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
 import { formatMoney, formatCount } from '../../utils/format';
@@ -26,8 +25,9 @@ interface DeleteInvoiceModalProps {
   invoice: any | null;
   isDeleting: boolean;
   error: string | null;
-  needsForceDelete: boolean;
-  onConfirm: (force?: boolean) => Promise<void>;
+  /** The server refused: payments or returns must be cancelled first. */
+  isCancelBlocked: boolean;
+  onConfirm: () => Promise<void>;
 }
 
 export default function DeleteInvoiceModal({
@@ -36,19 +36,9 @@ export default function DeleteInvoiceModal({
   invoice,
   isDeleting,
   error,
-  needsForceDelete,
+  isCancelBlocked,
   onConfirm,
 }: DeleteInvoiceModalProps) {
-  const [forceDelete, setForceDelete] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setForceDelete(needsForceDelete);
-    } else {
-      setForceDelete(false);
-    }
-  }, [isOpen, needsForceDelete]);
-
   useEffect(() => {
     if (!isOpen) return;
 
@@ -84,12 +74,14 @@ export default function DeleteInvoiceModal({
   const hasReturns = hasInvoiceReturns(invoice);
   const itemCount = Array.isArray(invoice.items) ? invoice.items.length : (invoice.itemCount ?? null);
 
-  const hasFinancialCommitments = paidAmount > 0.005 || hasReturns || needsForceDelete;
+  // An invoice with payments or returns cannot be cancelled (the server refuses it too):
+  // its payments are cancelled first, on the invoice itself.
+  const hasFinancialCommitments = paidAmount > 0.005 || hasReturns || isCancelBlocked;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isDeleting) return;
-    onConfirm(forceDelete || needsForceDelete);
+    if (isDeleting || hasFinancialCommitments) return;
+    void onConfirm();
   };
 
   return (
@@ -233,30 +225,18 @@ export default function DeleteInvoiceModal({
                 </div>
               </div>
 
-              {/* Financial commitments / force delete alert */}
-              {(hasFinancialCommitments || forceDelete) && (
-                <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-3 sm:p-3.5 space-y-2.5">
+              {/* Payments or returns: the invoice cannot be cancelled until they are. */}
+              {hasFinancialCommitments && (
+                <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50/90 p-3 sm:p-3.5 space-y-1.5">
                   <div className="flex items-start gap-2 text-xs font-bold text-amber-900 leading-snug">
                     <ShieldAlert size={17} className="text-amber-600 shrink-0 mt-0.5" />
-                    <span>Внимание: по накладной зафиксированы платежи или возвраты</span>
+                    <span>Отменить нельзя: по накладной есть {paidAmount > 0.005 ? 'оплаты' : 'возвраты'}</span>
                   </div>
                   <p className="text-[11px] text-amber-800 leading-relaxed">
                     {paidAmount > 0.005
-                      ? `По этой накладной внесены оплаты на сумму ${formatMoney(paidAmount)}. При принудительной отмене полученные платежи останутся в истории.`
-                      : 'По этой накладной производились возвраты. Требуется принудительный режим.'}
+                      ? `По накладной принято ${formatMoney(paidAmount)}. Сначала отмените оплаты в карточке накладной, затем отмените её.`
+                      : 'По накладной были возвраты товара, поэтому её нельзя аннулировать.'}
                   </p>
-
-                  <label className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={forceDelete}
-                      onChange={(e) => setForceDelete(e.target.checked)}
-                      className="h-4 w-4 rounded border-amber-300 text-rose-600 focus:ring-rose-500"
-                    />
-                    <span className="text-xs font-bold text-rose-800">
-                      Отменить принудительно
-                    </span>
-                  </label>
                 </div>
               )}
 
@@ -266,15 +246,6 @@ export default function DeleteInvoiceModal({
                   <AlertTriangle size={16} className="text-rose-600 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="font-semibold">{error}</p>
-                    {(error.includes('оплата') || error.includes('возврат')) && !forceDelete && (
-                      <button
-                        type="button"
-                        onClick={() => setForceDelete(true)}
-                        className="underline text-[11px] text-rose-700 font-bold hover:text-rose-900"
-                      >
-                        Включить принудительную отмену и повторить
-                      </button>
-                    )}
                   </div>
                 </div>
               )}
@@ -293,18 +264,13 @@ export default function DeleteInvoiceModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isDeleting || (needsForceDelete && !forceDelete)}
+                  disabled={isDeleting || hasFinancialCommitments}
                   className="flex-[1.4] sm:flex-1 h-11 sm:h-12 rounded-xl sm:rounded-2xl bg-rose-600 px-4 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-rose-200 hover:bg-rose-700 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isDeleting ? (
                     <>
                       <Loader2 size={16} className="animate-spin" />
                       <span>Отмена накладной...</span>
-                    </>
-                  ) : forceDelete ? (
-                    <>
-                      <Ban size={16} />
-                      <span>Отменить принудительно</span>
                     </>
                   ) : (
                     <>

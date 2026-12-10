@@ -99,35 +99,6 @@ export const statementStatusLabel: Record<StatementStatus, string> = {
   unpaid: 'Не оплачено',
 };
 
-export type StatementStatusFilter = 'all' | 'debt' | StatementStatus;
-
-export type StatementFilter = {
-  /** yyyy-mm-dd, inclusive, local time */
-  from?: string;
-  /** yyyy-mm-dd, inclusive, local time */
-  to?: string;
-  status?: StatementStatusFilter;
-  warehouseId?: number | null;
-};
-
-const startOfLocalDay = (dateKey: string) => new Date(`${dateKey}T00:00:00`).getTime();
-
-export function filterStatementRows(rows: StatementRow[], filter: StatementFilter) {
-  const from = filter.from ? startOfLocalDay(filter.from) : null;
-  const toExclusive = filter.to ? startOfLocalDay(filter.to) + 24 * 60 * 60 * 1000 : null;
-  const status = filter.status || 'all';
-
-  return rows.filter((row) => {
-    const time = new Date(row.createdAt).getTime();
-    if (from !== null && time < from) return false;
-    if (toExclusive !== null && time >= toExclusive) return false;
-    if (filter.warehouseId && row.warehouseId !== filter.warehouseId) return false;
-    if (status === 'debt') return row.balance > STATEMENT_EPSILON;
-    if (status !== 'all') return row.status === status;
-    return true;
-  });
-}
-
 export const formatStatementDate = (value: string | Date) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('ru-RU');

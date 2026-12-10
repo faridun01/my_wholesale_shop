@@ -11,6 +11,7 @@ import { usePWAInstall } from '../../hooks/usePWAInstall';
 import InstallPwaModal from '../pwa/InstallPwaModal';
 import { SHOW_CUSTOMER_ORDERS, getFilteredNavItems, type NavItem } from './navConfig';
 import { getPendingHandoversCount } from '../../api/cash.api';
+import { getPendingCustomerOrdersCount } from '../../api/customer-orders.api';
 import { useCashEvents } from '../../api/cashEvents';
 import { formatMoney } from '../../utils/format';
 
@@ -89,10 +90,8 @@ export default function Sidebar({ isOpen, isCollapsed, onClose, onToggleCollapse
     if (!SHOW_CUSTOMER_ORDERS || !hasStoredSession() || isCustomer) return;
 
     const refreshCustomerOrdersCount = () => {
-      client
-        .get('/customer-orders/pending-count')
-        .then((res) => {
-          const nextCount = Number(res.data?.count || 0);
+      getPendingCustomerOrdersCount()
+        .then((nextCount) => {
           const previousCount = previousCustomerOrdersCountRef.current;
           if (previousCount !== null && nextCount > previousCount) {
             toast.success('Новый заказ клиента ожидает проверки');

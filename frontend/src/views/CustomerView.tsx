@@ -21,15 +21,11 @@ import {
   CheckCircle2,
   AlertCircle,
   RotateCcw,
-  Calendar,
-  Layers,
-  CreditCard,
   Wallet,
-  ChevronRight,
 } from 'lucide-react';
 import { m, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
-import { Card, Badge, PageHeader } from '../components/UI';
+import { PageHeader } from '../components/UI';
 import client from '../api/client';
 import { createCustomer, deleteCustomer, getCustomerHistory, getCustomers, updateCustomer } from '../api/customers.api';
 import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
@@ -428,29 +424,6 @@ function CustomerManagementView() {
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || '?????? ??? ?????????? ??????');
-    }
-  };
-
-  const handlePrintInvoice = async (invoice: StatementInvoice) => {
-    if (!selectedCustomer) {
-      return;
-    }
-
-    const { printCustomerInvoice } = await import('../utils/print/customerInvoicePrint');
-    const result = printCustomerInvoice({
-      invoice,
-      customer: selectedCustomer,
-      statusLabel: invoice.status === 'paid' ? 'Оплачено' : decimal(invoice.invoiceBalance).gt(PAYMENT_EPSILON) ? 'Есть долг' : 'Закрыто',
-      subtotal: getInvoiceSubtotal(invoice),
-      discountAmount: getInvoiceDiscountAmount(invoice),
-      netAmount: getInvoiceNetAmount(invoice),
-      appliedPaidAmount: getInvoiceShownPaidAmount(invoice),
-      changeAmount: getInvoiceChangeAmount(invoice),
-      amountToReturn: getInvoiceAmountToReturn(invoice),
-    });
-
-    if (!result.ok && result.reason === 'blocked') {
-      toast.error('Разрешите всплывающие окна для печати накладной');
     }
   };
 

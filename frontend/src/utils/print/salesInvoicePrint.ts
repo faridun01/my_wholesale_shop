@@ -10,16 +10,6 @@ const escapeHtml = (value: unknown) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const normalizeAddressLine = (value: unknown) =>
-  String(value ?? '')
-    .split(/\r?\n/g)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join(', ')
-    .replace(/\s*,\s*/g, ', ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
 const formatMoneyWithoutCurrency = (value: unknown) => formatMoney(value, '').trim();
 const roundMoneyValue = (value: number) => roundMoney(value);
 

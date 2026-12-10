@@ -23,8 +23,9 @@ import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { formatCount, formatMoney, formatPercent } from '../utils/format';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
-import client from '../api/client';
 import ChartSkeleton from '../components/charts/ChartSkeleton';
+import { normalizeDisplayBaseUnit } from '../utils/format';
+import { getDefaultPackaging } from '../utils/productsViewUtils';
 
 const DashboardCharts = React.lazy(() => import('../components/charts/DashboardCharts'));
 
@@ -81,15 +82,6 @@ const formatMetricDelta = (value: number) => {
   return `${prefix}${formatPercent(safeValue)}`;
 };
 
-const normalizeDisplayBaseUnit = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-};
-
 const normalizePackagings = (item: any) =>
   Array.isArray(item?.packagings)
     ? item.packagings
@@ -102,9 +94,6 @@ const normalizePackagings = (item: any) =>
         }))
         .filter((entry: any) => entry.id > 0 && entry.packageName && entry.unitsPerPackage > 0)
     : [];
-
-const getDefaultPackaging = (packagings: any[]) =>
-  packagings.find((entry: any) => entry.isDefault) || packagings[0] || null;
 
 const getProductStockParts = (item: any) => {
   const packagings = normalizePackagings(item);

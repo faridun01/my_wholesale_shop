@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -30,7 +29,6 @@ interface ProductsMobileListProps {
   isAdmin: boolean;
   isAggregateMode: boolean;
   canTransferProducts: boolean;
-  selectedWarehouseId: string;
   currentPage: number;
   pageSize: number;
   expandedMobileActionsId: number | null;
@@ -53,7 +51,6 @@ export default function ProductsMobileList({
   isAdmin,
   isAggregateMode,
   canTransferProducts,
-  selectedWarehouseId,
   expandedMobileActionsId,
   onToggleActions,
   getDuplicateHintCount,

@@ -1,6 +1,7 @@
 import { decimal } from '../../utils/financial';
 import { formatCount, roundMoney } from '../../utils/format';
 import type { StatementInvoice, StatementItem } from '../../types/customer';
+import { normalizeDisplayBaseUnit, normalizeDisplayPackageName } from '../../utils/format';
 
 export const CUSTOMER_PAYMENT_EPSILON = 0;
 
@@ -50,23 +51,6 @@ export const getInvoiceChangeAmount = (invoice: StatementInvoice) => {
   if (decimal(invoice.returnedAmount || 0).gt(0)) return 0;
   const change = roundMoney(decimal(Math.max(0, Number(invoice?.paidAmount || 0))).minus(decimal(getInvoiceNetAmount(invoice))).toNumber());
   return change > CUSTOMER_PAYMENT_EPSILON ? change : 0;
-};
-
-export const getInvoiceAppliedPaidAmount = (invoice: StatementInvoice) =>
-  Math.min(Math.max(0, Number(invoice?.paidAmount || 0)), getInvoiceNetAmount(invoice));
-
-const normalizeDisplayBaseUnit = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['штук', 'штука', 'штуки', 'шт', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-};
-
-const normalizeDisplayPackageName = (value: unknown) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  return normalized || 'уп';
 };
 
 export const getInvoiceItemQuantityParts = (item: StatementItem) => {

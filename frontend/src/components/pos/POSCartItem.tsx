@@ -1,4 +1,4 @@
-import { Trash2, Plus, Minus, Percent } from 'lucide-react';
+import { Trash2, Plus, Minus } from 'lucide-react';
 import { formatMoney } from '../../utils/format';
 import { formatProductName } from '../../utils/productName';
 
@@ -33,9 +33,6 @@ export type CartItem = {
 type POSCartItemProps = {
   item: CartItem;
   index: number;
-  isCartExpanded: boolean;
-  getCartStockSummary: (item: CartItem) => { availableLabel: string; remainingLabel: string };
-  getCartPackaging: (item: CartItem) => PackagingOption | null;
   isPackagingAvailableForCartItem: (item: CartItem, packaging: PackagingOption | null) => boolean;
   getLineSubtotal: (item: CartItem) => number;
   getLineDiscountAmount: (item: CartItem) => number;
@@ -55,9 +52,6 @@ type POSCartItemProps = {
 export default function POSCartItem({
   item,
   index,
-  isCartExpanded,
-  getCartStockSummary,
-  getCartPackaging,
   isPackagingAvailableForCartItem,
   getLineSubtotal,
   getLineDiscountAmount,
@@ -73,7 +67,6 @@ export default function POSCartItem({
   updateLineDiscountInput,
   commitLineDiscountInput,
 }: POSCartItemProps) {
-  const stockSummary = getCartStockSummary(item);
   const itemLineSubtotal = getLineSubtotal(item);
   const itemLineDiscount = getLineDiscountAmount(item);
   const itemLineTotal = getLineTotal(item);

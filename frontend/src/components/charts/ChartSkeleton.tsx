@@ -1,4 +1,3 @@
-import React from 'react';
 
 interface ChartSkeletonProps {
   variant?: 'area' | 'pie' | 'bar';

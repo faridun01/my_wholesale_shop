@@ -30,8 +30,6 @@ export const normalizeMoney = (value: unknown, fieldName: string, options?: { al
   return normalized;
 };
 
-const PAYMENT_EPSILON = 0.01;
-
 export const getInvoiceStatus = (paidAmount: number, netAmount: number) => {
   if (toCents(paidAmount) >= toCents(netAmount)) {
     return 'paid';

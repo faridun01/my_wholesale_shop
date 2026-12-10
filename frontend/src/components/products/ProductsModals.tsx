@@ -1,6 +1,5 @@
 import React from 'react';
 import ConfirmationModal from '../common/ConfirmationModal';
-import { formatProductName } from '../../utils/productName';
 import ProductFormModal from './ProductFormModal';
 import ProductMergeModal from './ProductMergeModal';
 import ProductRestockModal from './ProductRestockModal';
@@ -14,7 +13,6 @@ const ProductBatchesModal = React.lazy(() => import('./ProductBatchesModal'));
 
 interface ProductsModalsProps {
   isAdmin: boolean;
-  isLoading: boolean;
   showAddModal: boolean;
   showEditModal: boolean;
   showTransferModal: boolean;
@@ -41,7 +39,6 @@ interface ProductsModalsProps {
   transferUnitsPerPackage: number;
   transferAvailableFullPackages: number;
   transferRemainderUnits: number;
-  transferPackageQuantity: number;
   totalTransferUnits: number;
   availableTransferStock: number | null;
   restockData: any;
@@ -76,7 +73,6 @@ interface ProductsModalsProps {
   handleReverseCorrectionWriteOff: (transactionId: number) => void;
   handleOpenReturnWriteOffModal: (transaction: any) => void;
   handleOpenDeleteWriteOffConfirm: (transaction: any) => void;
-  handleOpenWriteOffModal: (product?: any) => void;
   handleDeleteBatch: (batchId: number) => void;
   handleUpdateBatchCost: (batchId: number, value: string) => Promise<boolean>;
   handleMergeProduct: () => void;
@@ -97,7 +93,6 @@ interface ProductsModalsProps {
 export default function ProductsModals(props: ProductsModalsProps) {
   const {
     isAdmin,
-    isLoading,
     showAddModal,
     showEditModal,
     showTransferModal,
@@ -124,7 +119,6 @@ export default function ProductsModals(props: ProductsModalsProps) {
     transferUnitsPerPackage,
     transferAvailableFullPackages,
     transferRemainderUnits,
-    transferPackageQuantity,
     totalTransferUnits,
     availableTransferStock,
     restockData,
@@ -159,7 +153,6 @@ export default function ProductsModals(props: ProductsModalsProps) {
     handleReverseCorrectionWriteOff,
     handleOpenReturnWriteOffModal,
     handleOpenDeleteWriteOffConfirm,
-    handleOpenWriteOffModal,
     handleDeleteBatch,
     handleUpdateBatchCost,
     handleMergeProduct,
@@ -205,7 +198,6 @@ export default function ProductsModals(props: ProductsModalsProps) {
         transferUnitsPerPackage={transferUnitsPerPackage}
         transferAvailableFullPackages={transferAvailableFullPackages}
         transferRemainderUnits={transferRemainderUnits}
-        transferPackageQuantity={transferPackageQuantity}
         totalTransferUnits={totalTransferUnits}
         availableTransferStock={availableTransferStock}
         onClose={closeTransferModal}
@@ -254,7 +246,6 @@ export default function ProductsModals(props: ProductsModalsProps) {
           onReverseCorrectionWriteOff={handleReverseCorrectionWriteOff}
           onReturnWriteOff={handleOpenReturnWriteOffModal}
           onDeleteWriteOffPermanently={handleOpenDeleteWriteOffConfirm}
-          onWriteOff={isAdmin ? handleOpenWriteOffModal : undefined}
         />
         <ProductBatchesModal
           key={showBatchesModal ? `batches-${selectedProduct?.id || 'empty'}` : 'batches-closed'}

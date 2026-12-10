@@ -3,7 +3,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import client from '../../api/client';
 import { formatMoney, parseMoneyInput, toFixedNumber } from '../../utils/format';
-import { SALES_PAYMENT_EPSILON, getInvoiceAmountToReturn, getInvoiceBalance } from '../../utils/salesViewUtils';
+import { getInvoiceAmountToReturn, getInvoiceBalance } from '../../utils/salesViewUtils';
 import type { GiveBackMethod } from './GiveBackModal';
 
 type UseSalesPaymentActionsOptions = {

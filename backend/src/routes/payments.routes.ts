@@ -5,14 +5,13 @@ import { Router } from 'express';
 import prisma from '../db/prisma.js';
 import { AuthRequest } from '../middlewares/auth.middleware.js';
 import { ensureWarehouseAccess, getAccessContext, isAdminRole } from '../utils/access.js';
-import { normalizeMoney, roundMoney, getInvoiceStatus } from '../utils/money.js';
+import { normalizeMoney, getInvoiceStatus } from '../utils/money.js';
 import { PUBLIC_USER_SELECT } from '../utils/publicUser.js';
 import { NO_PAYMENT_PERMISSION_ERROR } from '../services/cash.service.js';
 import { AuditService } from '../services/audit.service.js';
 import { publishCashEvent } from '../services/cash-events.js';
 
 const router = Router();
-const PAYMENT_EPSILON = 0.01;
 const ADMIN_ONLY_PAYMENT_ERROR = 'Отменять оплаты и выдавать деньги может только администратор';
 
 // An administrator, or a staff member granted "Может принимать оплату", records client

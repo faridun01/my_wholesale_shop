@@ -5,8 +5,6 @@ import POSCartItem, { type CartItem, type PackagingOption } from './POSCartItem'
 type POSCartItemsListProps = {
   cart: CartItem[];
   isCartExpanded: boolean;
-  getCartStockSummary: (item: CartItem) => { availableLabel: string; remainingLabel: string };
-  getCartPackaging: (item: CartItem) => PackagingOption | null;
   isPackagingAvailableForCartItem: (item: CartItem, packaging: PackagingOption | null) => boolean;
   getLineSubtotal: (item: CartItem) => number;
   getLineDiscountAmount: (item: CartItem) => number;
@@ -26,8 +24,6 @@ type POSCartItemsListProps = {
 export default function POSCartItemsList({
   cart,
   isCartExpanded,
-  getCartStockSummary,
-  getCartPackaging,
   isPackagingAvailableForCartItem,
   getLineSubtotal,
   getLineDiscountAmount,
@@ -60,9 +56,6 @@ export default function POSCartItemsList({
             key={item.id}
             item={item}
             index={index}
-            isCartExpanded={isCartExpanded}
-            getCartStockSummary={getCartStockSummary}
-            getCartPackaging={getCartPackaging}
             isPackagingAvailableForCartItem={isPackagingAvailableForCartItem}
             getLineSubtotal={getLineSubtotal}
             getLineDiscountAmount={getLineDiscountAmount}

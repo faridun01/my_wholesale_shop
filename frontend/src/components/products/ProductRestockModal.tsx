@@ -9,8 +9,6 @@ import {
   TrendingUp,
   Layers,
   ArrowDownCircle,
-  Tag,
-  ReceiptText
 } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
 import { formatProductName } from '../../utils/productName';

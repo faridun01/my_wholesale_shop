@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Download, X, HelpCircle } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import InstallPwaModal from './InstallPwaModal';

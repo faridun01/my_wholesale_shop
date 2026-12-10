@@ -1,5 +1,7 @@
 import { decimal } from './financial';
-import { roundMoney, toFixedNumber } from './format';
+import { normalizeDisplayBaseUnit, roundMoney, toFixedNumber } from './format';
+
+export { normalizeDisplayBaseUnit };
 
 // The server refuses a cost above the selling price (usually a package price typed
 // as a piece price) unless the person explicitly confirms it.
@@ -14,12 +16,6 @@ export const submitWithCostConfirmation = async <T,>(submit: (confirmCostAboveSe
     return submit(true);
   }
 };
-
-import {
-  calculateEffectiveCost,
-  calculateUnitCostFromLineTotal,
-  calculateUnitCostFromPackage,
-} from './money';
 
 const normalizeVolumeSpacing = (value: string) =>
   value
@@ -83,15 +79,6 @@ export const normalizeOcrPackageName = (value: string) => {
   if (['коробка', 'коробки', 'коробок', 'box'].includes(normalized)) return 'коробка';
   if (['упаковка', 'упаковки', 'упаковок', 'pack'].includes(normalized)) return 'упаковка';
   if (['пачка', 'пачки', 'пачек'].includes(normalized)) return 'пачка';
-  return normalized;
-};
-
-export const normalizeDisplayBaseUnit = (value: string) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
   return normalized;
 };
 
@@ -159,8 +146,11 @@ export const normalizePackagings = (product: any): PackagingOption[] =>
       .filter((entry: PackagingOption) => entry.id > 0 && entry.packageName && entry.unitsPerPackage > 0)
     : [];
 
-export const getDefaultPackaging = (packagings: PackagingOption[]) =>
-  packagings.find((entry) => entry.isDefault) || packagings[0] || null;
+/** The packaging marked default, else the first one; null when there is none. */
+// The element type comes from the list itself: a typed list keeps its type, an untyped
+// one (packagings read from an API payload) stays untyped, as the copies it replaces were.
+export const getDefaultPackaging = <A extends ReadonlyArray<unknown>>(packagings: A): A[number] | null =>
+  (packagings.find((entry) => Boolean((entry as { isDefault?: boolean } | null)?.isDefault)) || packagings[0] || null) as A[number] | null;
 
 export const buildProductFormData = (product?: any): ProductFormData => {
   if (!product) {
@@ -354,4 +344,14 @@ export const compareProductsBySort = (a: any, b: any, sortConfig: { key: string;
   const aValue = numericSortKeys.has(sortConfig.key) ? Number(a[sortConfig.key] || 0) : a[sortConfig.key];
   const bValue = numericSortKeys.has(sortConfig.key) ? Number(b[sortConfig.key] || 0) : b[sortConfig.key];
   return compareValues(aValue, bValue, sortConfig.direction);
+};
+
+export const normalizePackageName = (value: string) => {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return 'упаковка';
+  if (['мешок', 'мешка', 'мешков', 'bag'].includes(normalized)) return 'мешок';
+  if (['коробка', 'коробки', 'коробок', 'box'].includes(normalized)) return 'коробка';
+  if (['упаковка', 'упаковки', 'упаковок', 'pack'].includes(normalized)) return 'упаковка';
+  if (['пачка', 'пачки', 'пачек'].includes(normalized)) return 'пачка';
+  return normalized;
 };

@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { clsx } from 'clsx';
 import { Layers, Pencil, Trash2, X } from 'lucide-react';
 import { formatMoney, toFixedNumber } from '../../utils/format';
 import { formatProductName } from '../../utils/productName';
+import { normalizeDisplayBaseUnit } from '../../utils/format';
+import { formatCountWithUnit, normalizePackageName } from '../../utils/productsViewUtils';
 
 interface ProductBatchesModalProps {
   isOpen: boolean;
@@ -16,55 +18,6 @@ interface ProductBatchesModalProps {
 }
 
 const DELETE_BLOCKED_REASON = 'Нельзя удалить: товар из партии уже продан или списан';
-
-const normalizePackageName = (value: string) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'упаковка';
-  if (['мешок', 'мешка', 'мешков', 'bag'].includes(normalized)) return 'мешок';
-  if (['коробка', 'коробки', 'коробок', 'box'].includes(normalized)) return 'коробка';
-  if (['упаковка', 'упаковки', 'упаковок', 'pack'].includes(normalized)) return 'упаковка';
-  if (['пачка', 'пачки', 'пачек'].includes(normalized)) return 'пачка';
-  return normalized;
-};
-
-const normalizeDisplayBaseUnit = (value: string) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-};
-
-const pluralizeRu = (count: number, forms: [string, string, string]) => {
-  const abs = Math.abs(count) % 100;
-  const last = abs % 10;
-
-  if (abs > 10 && abs < 20) return forms[2];
-  if (last > 1 && last < 5) return forms[1];
-  if (last === 1) return forms[0];
-  return forms[2];
-};
-
-const formatCountWithUnit = (count: number, unit: string) => {
-  const intCount = Math.round(Number(count) || 0);
-  const normalized = String(unit || '').trim().toLowerCase();
-  const formsMap: Record<string, [string, string, string]> = {
-    'шт': ['шт', 'шт', 'шт'],
-    'штука': ['штука', 'штуки', 'штук'],
-    'пачка': ['пачка', 'пачки', 'пачек'],
-    'мешок': ['мешок', 'мешка', 'мешков'],
-    'коробка': ['коробка', 'коробки', 'коробок'],
-    'упаковка': ['упаковка', 'упаковки', 'упаковок'],
-    'флакон': ['флакон', 'флакона', 'флаконов'],
-    'ёмкость': ['ёмкость', 'ёмкости', 'ёмкостей'],
-    'емкость': ['ёмкость', 'ёмкости', 'ёмкостей'],
-    'бутылка': ['бутылка', 'бутылки', 'бутылок'],
-  };
-
-  const forms = formsMap[normalized] || [unit, unit, unit];
-  return `${intCount} ${pluralizeRu(intCount, forms)}`;
-};
 
 const getQuantityBreakdown = (rawQty: number, product: any) => {
   const totalUnits = Math.max(0, Number(rawQty || 0));

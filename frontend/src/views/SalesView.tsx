@@ -5,14 +5,13 @@ import InvoiceFinancialHistory from '../components/sales/InvoiceFinancialHistory
 import InvoiceChangeHistory from '../components/sales/InvoiceChangeHistory';
 import React, { useState, useEffect } from 'react';
 import client from '../api/client';
-import { 
-  Plus, 
-  Search, 
-  Receipt, 
+import {
+  Plus,
+  Search,
+  Receipt,
   ChevronDown,
-  ChevronRight, 
   Pencil,
-  Trash2, 
+  Trash2,
   X,
   Banknote,
   User as UserIcon,
@@ -27,21 +26,19 @@ import {
   Share2,
   Loader2,
   Package,
-  Layers,
-  MapPin
+  MapPin,
 } from 'lucide-react';
 import { m, AnimatePresence } from 'motion/react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { clsx } from 'clsx';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
-import { formatCount, formatMoney, parseMoneyInput, toFixedNumber, ceilMoney, formatTransactionReason } from '../utils/format';
+import { formatCount, formatMoney, parseMoneyInput, toFixedNumber, ceilMoney } from '../utils/format';
 import { formatProductName } from '../utils/productName';
 import { getDefaultWarehouseId } from '../utils/warehouse';
 import { getCustomers } from '../api/customers.api';
 import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
-import { Badge, Button, IconButton, PageHeader } from '../components/UI';
 import SalesInvoicesSection from '../components/sales/SalesInvoicesSection';
 import DeleteInvoiceModal from '../components/sales/DeleteInvoiceModal';
 import useSalesEditInvoice from '../components/sales/useSalesEditInvoice';
@@ -62,7 +59,6 @@ import {
   getInvoiceItemQuantityParts,
   getInvoiceItemReturnedQty,
   getInvoiceNetAmount,
-  getInvoiceReturnedAmount,
   getInvoiceReturnedItems,
   getInvoiceSubtotal,
   getProductStockParts,
@@ -245,10 +241,8 @@ export default function SalesView() {
     openEditProductMenuKey,
     editProductMenuSearch,
     isSavingEdit,
-    isEditItemsDirty,
     filteredEditInvoiceItems,
     editInvoiceSubtotal,
-    editInvoiceDiscountAmount,
     editInvoiceNetAmount,
     setEditCustomerId,
     setEditDiscount,
@@ -259,8 +253,6 @@ export default function SalesView() {
     canEditInvoice,
     getEditBlockedReason,
     getEditProductMeta,
-    findEditProductBySearch,
-    updateEditInvoiceItem,
     getEditItemPackaging,
     getEditItemDefaultBulkPackaging,
     getEditItemMaxAllowedQuantity,
@@ -540,7 +532,7 @@ export default function SalesView() {
     confirmDeleteInvoice,
     isDeletingInvoice,
     deleteInvoiceError,
-    needsForceDelete,
+    isCancelBlocked,
   } = useSalesInvoiceActions({
     selectedInvoice,
     setSelectedInvoice,
@@ -2416,7 +2408,7 @@ export default function SalesView() {
         invoice={invoiceToDelete}
         isDeleting={isDeletingInvoice}
         error={deleteInvoiceError}
-        needsForceDelete={needsForceDelete}
+        isCancelBlocked={isCancelBlocked}
         onConfirm={confirmDeleteInvoice}
       />
       </div>

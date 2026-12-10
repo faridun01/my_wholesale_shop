@@ -63,16 +63,18 @@ export const toFixedNumber = (value: unknown, digits = 2) => {
   return decimal(value || 0).toDecimalPlaces(digits, Decimal.ROUND_HALF_UP).toNumber();
 };
 
+// Base units that all mean "a piece" are shown as «шт», everywhere in the app and in print.
+const PIECE_UNITS = new Set(['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces']);
+
+/** The base unit as shown to people: «шт» for any piece-like unit or none. */
 export const normalizeDisplayBaseUnit = (value: unknown) => {
   const normalized = String(value || '').trim().toLowerCase();
-  return normalized || 'шт';
+  if (!normalized || PIECE_UNITS.has(normalized)) return 'шт';
+  return normalized;
 };
 
-export const formatDollar = (value: unknown) => {
-  const numeric = Number(value || 0);
-  if (!Number.isFinite(numeric)) return '$0';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(numeric);
-};
+/** The package name as shown to people, «уп» when none. */
+export const normalizeDisplayPackageName = (value: unknown) => String(value || '').trim().toLowerCase() || 'уп';
 
 export const formatPercent = (value: unknown, digits = 0) => {
   const numeric = Number(value || 0);

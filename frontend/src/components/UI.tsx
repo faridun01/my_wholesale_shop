@@ -180,39 +180,6 @@ export const Card: React.FC<CardProps> = ({
 };
 
 /* ==========================================================================
-   3b. STAT TILE — dashboard / report metric card
-   ========================================================================== */
-export interface StatTileProps {
-  label: string;
-  value: React.ReactNode;
-  change?: { value: string; direction: 'up' | 'down' | 'flat' };
-  icon?: React.ReactNode;
-  className?: string;
-}
-
-export const StatTile: React.FC<StatTileProps> = ({ label, value, change, icon, className }) => (
-  <div className={clsx('card p-4 sm:p-5', className)}>
-    <div className="flex items-start justify-between gap-3">
-      <p className="text-eyebrow">{label}</p>
-      {icon && <span className="shrink-0 text-slate-400">{icon}</span>}
-    </div>
-    <p className="font-tabular mt-2 text-2xl font-semibold text-slate-900">{value}</p>
-    {change && (
-      <p
-        className={clsx(
-          'mt-1.5 text-xs font-semibold',
-          change.direction === 'up' && 'text-emerald-600',
-          change.direction === 'down' && 'text-rose-600',
-          change.direction === 'flat' && 'text-slate-400',
-        )}
-      >
-        {change.value}
-      </p>
-    )}
-  </div>
-);
-
-/* ==========================================================================
    4. FORM CONTROLS (INPUT, TEXTAREA, SELECT, SEARCH)
    ========================================================================== */
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -385,7 +352,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
 );
 
 /* ==========================================================================
-   6. EMPTY / LOADING / ERROR STATES
+   6. EMPTY / ERROR STATES
    ========================================================================== */
 export interface EmptyStateProps {
   icon?: React.ReactNode;
@@ -405,13 +372,6 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ icon, title, description
     <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
     {description && <p className="mt-1 max-w-sm text-xs text-slate-500">{description}</p>}
     {action && <div className="mt-5">{action}</div>}
-  </div>
-);
-
-export const LoadingState: React.FC<{ message?: string }> = ({ message = 'Загрузка...' }) => (
-  <div className="flex min-h-50 flex-col items-center justify-center gap-3 px-8 py-12 text-center">
-    <Loader2 size={22} className="animate-spin text-accent-500" />
-    <span className="text-xs font-semibold text-slate-500">{message}</span>
   </div>
 );
 
@@ -495,66 +455,3 @@ export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, subtitle, 
     </div>
   );
 };
-
-/* ==========================================================================
-   8. TABLE SHELL — consistent desktop table chrome. Pair with a `md:hidden`
-   mobile card list (see .mobile-row-card in index.css) for the responsive
-   fallback; this component only renders the desktop table itself.
-   ========================================================================== */
-export const Table: React.FC<React.TableHTMLAttributes<HTMLTableElement>> = ({ className, ...props }) => (
-  <div className="hidden overflow-x-auto rounded-xl border border-line md:block">
-    <table className={clsx('table-shell', className)} {...props} />
-  </div>
-);
-
-export const Thead: React.FC<React.HTMLAttributes<HTMLTableSectionElement>> = (props) => <thead {...props} />;
-export const Tbody: React.FC<React.HTMLAttributes<HTMLTableSectionElement>> = ({ className, ...props }) => (
-  <tbody className={clsx('divide-y divide-line', className)} {...props} />
-);
-export const Tr: React.FC<React.HTMLAttributes<HTMLTableRowElement>> = ({ className, ...props }) => (
-  <tr className={clsx('table-row', className)} {...props} />
-);
-export const Th: React.FC<React.ThHTMLAttributes<HTMLTableCellElement>> = ({ className, ...props }) => (
-  <th className={clsx('table-head-row table-cell', className)} {...props} />
-);
-export const Td: React.FC<React.TdHTMLAttributes<HTMLTableCellElement>> = ({ className, ...props }) => (
-  <td className={clsx('table-cell text-slate-700', className)} {...props} />
-);
-
-/* ==========================================================================
-   9. TABS
-   ========================================================================== */
-export interface TabsProps {
-  tabs: Array<{ key: string; label: string; count?: number }>;
-  active: string;
-  onChange: (key: string) => void;
-  className?: string;
-}
-
-export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className }) => (
-  <div className={clsx('flex items-center gap-1 overflow-x-auto rounded-lg bg-surface-muted p-1', className)}>
-    {tabs.map((tab) => (
-      <button
-        key={tab.key}
-        type="button"
-        onClick={() => onChange(tab.key)}
-        className={clsx(
-          'inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
-          active === tab.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800',
-        )}
-      >
-        {tab.label}
-        {typeof tab.count === 'number' && (
-          <span
-            className={clsx(
-              'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
-              active === tab.key ? 'bg-slate-100 text-slate-600' : 'bg-slate-200/70 text-slate-500',
-            )}
-          >
-            {tab.count}
-          </span>
-        )}
-      </button>
-    ))}
-  </div>
-);

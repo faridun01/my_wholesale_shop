@@ -1,6 +1,6 @@
 import { decimal } from '../utils/financial';
-import { discountedUnit, discountAmount, lineTotal as exactLineTotal, saleTotals } from '../utils/financial';
-import React, { startTransition, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { discountAmount, lineTotal as exactLineTotal } from '../utils/financial';
+import React, { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { ChevronRight, Banknote, Loader2 } from 'lucide-react';
@@ -12,7 +12,7 @@ import { getWarehouses } from '../api/warehouses.api';
 import { createCustomerOrder } from '../api/customer-orders.api';
 import ConfirmationModal from '../components/common/ConfirmationModal';
 import { filterWarehousesForUser, getCurrentUser, getUserCustomerId, getUserWarehouseId, isAdminUser, isCustomerUser } from '../utils/userAccess';
-import { formatMoney, parseMoneyInput, roundMoney, ceilMoney, toFixedNumber } from '../utils/format';
+import { formatMoney, parseMoneyInput, roundMoney, toFixedNumber } from '../utils/format';
 import { getDefaultWarehouseId } from '../utils/warehouse';
 import { type CartItem, type PackagingOption } from '../components/pos/POSCartItem';
 import POSCartSummary from '../components/pos/POSCartSummary';
@@ -21,7 +21,8 @@ import POSCartHeader from '../components/pos/POSCartHeader';
 import POSCartItemsList from '../components/pos/POSCartItemsList';
 import POSProductList from '../components/pos/POSProductList';
 import POSClearCartModal from '../components/pos/POSClearCartModal';
-import { Button } from '../components/UI';
+import { normalizeDisplayBaseUnit } from '../utils/format';
+import { getDefaultPackaging } from '../utils/productsViewUtils';
 
 type PaymentMethod = 'cash' | 'card' | 'transfer';
 
@@ -46,9 +47,6 @@ const normalizePackagings = (product: any): PackagingOption[] =>
         .filter((entry: PackagingOption) => entry.id > 0 && entry.packageName && entry.unitsPerPackage > 0)
     : [];
 
-const getDefaultPackaging = (packagings: PackagingOption[]) =>
-  packagings.find((entry) => entry.isDefault) || packagings[0] || null;
-
 const clampDiscountPercent = (value: unknown) => {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) {
@@ -64,15 +62,6 @@ const normalizeMoneyValue = (value: number) => {
   }
 
   return Object.is(value, -0) ? 0 : value;
-};
-
-const normalizeDisplayBaseUnit = (value: string) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return '\u0448\u0442';
-  if (['\u043f\u0430\u0447\u043a\u0430', '\u043f\u0430\u0447\u043a\u0438', '\u043f\u0430\u0447\u0435\u043a', '\u0448\u0442', '\u0448\u0442\u0443\u043a', '\u0448\u0442\u0443\u043a\u0430', '\u0448\u0442\u0443\u043a\u0438', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return '\u0448\u0442';
-  }
-  return normalized;
 };
 
 const formatStockAmount = (stock: number, packaging: PackagingOption | null, baseUnitName: string) => {
@@ -333,7 +322,7 @@ export default function POSView() {
     return `Нельзя продать ${packageName}: в коробке ${unitsPerPackage} ${item.baseUnitName}, доступно только ${availableStock} ${item.baseUnitName}.`;
   };
 
-  const warnStockOverflow = (item: CartItem, availableStock: number) => {
+  const warnStockOverflow = (item: CartItem) => {
     const currentProduct = products.find((product) => product.id === item.id);
     toast.error(
       `Нельзя продать больше остатка. Доступно: ${getProductStockLabel(currentProduct || item, item.baseUnitName || item.unit)}`,
@@ -345,18 +334,6 @@ export default function POSView() {
     const currentProduct = products.find((product) => product.id === item.id);
     const sourceProduct = currentProduct || item;
     return `Нельзя продать больше остатка. Доступно: ${getProductStockLabel(sourceProduct, item.baseUnitName || item.unit)}`;
-  };
-
-  const getCartStockSummary = (item: CartItem) => {
-    const currentProduct = products.find((product) => product.id === item.id);
-    const sourceProduct = currentProduct || item;
-    const availableStock = getAvailableStockForCartItem(item);
-    const remainingStock = Math.max(0, availableStock - Math.max(0, Number(item.quantity || 0)));
-
-    return {
-      availableLabel: getProductStockLabel(sourceProduct, item.baseUnitName || item.unit),
-      remainingLabel: getProductStockLabel({ ...sourceProduct, stock: remainingStock }, item.baseUnitName || item.unit),
-    };
   };
 
   const normalizeCartItem = (item: CartItem, overrides: Partial<CartItem> = {}) => {
@@ -773,95 +750,6 @@ export default function POSView() {
     setShowClearCartModal(false);
   };
 
-  const updateQuantity = (id: number, quantity: number) => {
-    if (productListRef.current) {
-      lastProductScrollRef.current = productListRef.current.scrollTop;
-    }
-
-    if (quantity <= 0) {
-      removeFromCart(id);
-      return;
-    }
-
-    const product = products.find((item) => item.id === id);
-    if (product && quantity > product.stock) {
-      toast.error(`Недостаточно товара. Доступно: ${getProductStockLabel(product, product.unit)}`);
-      setCart(
-        cart.map((item) =>
-          item.id === id
-            ? normalizeCartItem(item, {
-                selectedPackagingId: null,
-                packageQuantity: 0,
-                packageQuantityInput: '0',
-                extraUnitQuantity: Math.max(0, Math.floor(Number(product.stock || 0))),
-                extraUnitQuantityInput: String(Math.max(0, Math.floor(Number(product.stock || 0)))),
-              })
-            : item,
-        ),
-      );
-      return;
-    }
-
-    setCart(cart.map((item) => (item.id === id ? { ...item, quantity } : item)));
-  };
-
-  const updateQuantityInput = (id: number, value: string) => {
-    if (productListRef.current) {
-      lastProductScrollRef.current = productListRef.current.scrollTop;
-    }
-
-    setCart((currentCart) =>
-      currentCart.map((item) => {
-        if (item.id !== id) {
-          return item;
-        }
-
-        if (value === '') {
-          return { ...item, quantityInput: '' };
-        }
-
-        const parsedQuantity = Math.floor(Number(value));
-        if (Number.isNaN(parsedQuantity)) {
-          return item;
-        }
-
-        const product = products.find((productItem) => productItem.id === id);
-        const maxStock = Math.floor(Number(product?.stock ?? item.stock ?? 0));
-        if (parsedQuantity > maxStock) {
-          warnStockOverflow(item, maxStock);
-        }
-        const nextQuantity = Math.max(1, Math.min(parsedQuantity, maxStock));
-        return {
-          ...item,
-          quantity: nextQuantity,
-          quantityInput: String(nextQuantity),
-        };
-      }),
-    );
-  };
-
-  const commitQuantityInput = (id: number) => {
-    setCart((currentCart) =>
-      currentCart.map((item) => {
-        if (item.id !== id) {
-          return item;
-        }
-
-        const product = products.find((productItem) => productItem.id === id);
-        const maxStock = Math.floor(Number(product?.stock ?? item.stock ?? 0));
-        if (item.quantity > maxStock) {
-          warnStockOverflow(item, maxStock);
-        }
-        const normalizedQuantity = Math.max(1, Math.min(Math.floor(Number(item.quantity || 1)), maxStock));
-        return {
-          ...item,
-          quantity: normalizedQuantity,
-          quantityInput: undefined,
-        };
-      }),
-    );
-  };
-
   const updateSelectedPackaging = (id: number, value: string) => {
     setCart((currentCart) =>
       currentCart.map((item) => {
@@ -911,7 +799,7 @@ export default function POSView() {
         const attemptedTotal = parsedPackageQuantity * unitsPerPackage + Math.max(0, Number(item.extraUnitQuantity || 0));
         const availableStock = getAvailableStockForCartItem(item);
         if (attemptedTotal > availableStock) {
-          warnStockOverflow(item, availableStock);
+          warnStockOverflow(item);
         }
 
         return normalizeCartItem(item, {
@@ -936,7 +824,7 @@ export default function POSView() {
           const attemptedTotal = nextValue * unitsPerPackage + Math.max(0, Number(item.extraUnitQuantity || 0));
           const availableStock = getAvailableStockForCartItem(item);
           if (attemptedTotal > availableStock) {
-            warnStockOverflow(item, availableStock);
+            warnStockOverflow(item);
           }
           return normalizeCartItem(item, {
             packageQuantity: nextValue,
@@ -977,7 +865,7 @@ export default function POSView() {
           : parsedExtraUnitQuantity;
         const availableStock = getAvailableStockForCartItem(item);
         if (attemptedTotal > availableStock) {
-          warnStockOverflow(item, availableStock);
+          warnStockOverflow(item);
         }
 
         return normalizeCartItem(item, {
@@ -1011,7 +899,7 @@ export default function POSView() {
             : nextValue;
           const availableStock = getAvailableStockForCartItem(item);
           if (attemptedTotal > availableStock) {
-            warnStockOverflow(item, availableStock);
+            warnStockOverflow(item);
           }
           return normalizeCartItem(item, {
             extraUnitQuantity: nextValue,
@@ -1079,12 +967,6 @@ export default function POSView() {
     return overflowCartItem ? getCartOverflowMessage(overflowCartItem) : null;
   }, [cart, products]);
 
-  const getDiscountedUnitPrice = (item: CartItem) => {
-    const sellingPrice = Number(item.sellingPrice || 0);
-    const itemDiscount = clampDiscountPercent(item.lineDiscountPercent || 0);
-    const unitPriceAfterDiscount = decimal(sellingPrice).times(decimal(1).minus(decimal(itemDiscount).div(decimal(100)))).toNumber();
-    return discountedUnit(sellingPrice, itemDiscount);
-  };
   const getLineTotal = (item: CartItem) => exactLineTotal(item.quantity, item.sellingPrice, item.lineDiscountPercent || 0);
   const getLineSubtotal = (item: CartItem) => roundMoney(decimal(item.sellingPrice || 0).times(decimal(item.quantity || 0)).toNumber());
   const getLineDiscountAmount = (item: CartItem) => roundMoney(decimal(getLineSubtotal(item)).minus(decimal(getLineTotal(item))).toNumber());
@@ -1462,8 +1344,6 @@ export default function POSView() {
                 <POSCartItemsList
                   cart={cart}
                   isCartExpanded={isCartExpanded}
-                  getCartStockSummary={getCartStockSummary}
-                  getCartPackaging={getCartPackaging}
                   isPackagingAvailableForCartItem={isPackagingAvailableForCartItem}
                   getLineSubtotal={getLineSubtotal}
                   getLineDiscountAmount={getLineDiscountAmount}

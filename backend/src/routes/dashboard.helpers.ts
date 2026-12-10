@@ -3,7 +3,6 @@ import { DEFAULT_CUSTOMER_NAME } from '../utils/defaultCustomer.js';
 
 const LOW_STOCK_THRESHOLD = 5;
 const LOW_STOCK_PACKAGE_THRESHOLD = 4;
-const PAYMENT_EPSILON = 0;
 
 export const safePercentChange = (current: number, previous: number) => {
   if (previous === 0 && current === 0) return 0;
@@ -11,27 +10,9 @@ export const safePercentChange = (current: number, previous: number) => {
   return decimal(current).minus(previous).div(previous).times(100).toNumber();
 };
 
-export const getInvoiceDebt = (netAmount: number, paidAmount: number) => {
-  const balance = addMoney(netAmount || 0, -Number(paidAmount || 0));
-  return balance > PAYMENT_EPSILON ? balance : 0;
-};
-
 export const getDefaultPackaging = (
   packagings: Array<{ isDefault?: boolean; unitsPerPackage?: number; packageName?: string }>
 ) => packagings.find((entry) => Boolean(entry?.isDefault)) || packagings[0] || null;
-
-export const getPeriodRevenue = (
-  invoices: Array<{ createdAt: Date; netAmount: number | string | { toString(): string } }>,
-  start: Date,
-  end: Date
-) =>
-  invoices.reduce((sum, invoice) => {
-    const createdAt = new Date(invoice.createdAt);
-    if (createdAt >= start && createdAt < end) {
-      return addMoney(sum, invoice.netAmount || 0);
-    }
-    return sum;
-  }, 0);
 
 export const normalizeProductKey = (value: string) =>
   String(value || '')

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { m, AnimatePresence } from 'motion/react';
 import { Trash2, X, ShoppingCart, Banknote, User } from 'lucide-react';
 import { formatMoney } from '../../utils/format';

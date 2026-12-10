@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { PDF_FONT_NAME, ensurePdfFont } from './pdfFont';
+import { buildSafeFilePart, formatDateTime } from './pdfCommon';
 
 type PriceListRow = {
   index: number;
@@ -32,22 +33,7 @@ const PDF_TEXT = {
   page: 'Стр.',
 } as const;
 
-const formatDateTime = (value: Date) =>
-  value.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
 const formatDateForFile = (value: Date) => value.toISOString().slice(0, 10);
-
-const buildSafeFilePart = (value: string) =>
-  String(value || 'vse-sklady')
-    .toLowerCase()
-    .replace(/\s+/g, '_')
-    .replace(/[^a-z0-9_-]+/gi, '') || 'vse-sklady';
 
 export async function downloadPriceListPdf({
   warehouseName,

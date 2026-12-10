@@ -2,12 +2,12 @@ import { decimal } from '../utils/financial';
 import FinancialReconciliationPanel from '../components/sales/FinancialReconciliationPanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, BarChart3, Calendar, DollarSign, FileSpreadsheet, FileText, Package, RotateCcw, Search, ShoppingBag, Target, Trash2, TrendingUp, Warehouse, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, Calendar, FileSpreadsheet, FileText, Package, RotateCcw, Search, ShoppingBag, Target, Trash2, TrendingUp, Warehouse, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import client from '../api/client';
 import { deleteWriteOffTransactionPermanently, returnWriteOffTransaction } from '../api/products.api';
 import { getWarehouses } from '../api/warehouses.api';
-import { formatCount, formatMoney, formatPercent, formatTransactionReason, toFixedNumber } from '../utils/format';
+import { formatCount, formatMoney, formatPercent, formatTransactionReason, normalizeDisplayBaseUnit, toFixedNumber, toLocalDateKey } from '../utils/format';
 import { formatProductName } from '../utils/productName';
 import { getCurrentUser } from '../utils/userAccess';
 import ChartSkeleton from '../components/charts/ChartSkeleton';
@@ -75,29 +75,13 @@ type ProductSalesSummaryRow = {
 
 const PIE_COLORS = ['#5b8def', '#7c6cf2', '#f3cb5d', '#5ec98f', '#ef6fae'];
 
-function normalizeDisplayBaseUnit(value: unknown) {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'шт';
-  if (['пачка', 'пачки', 'пачек', 'шт', 'штук', 'штука', 'штуки', 'pcs', 'piece', 'pieces'].includes(normalized)) {
-    return 'шт';
-  }
-  return normalized;
-}
-
-function formatDateInputValue(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function getMonthRange(year: number, monthIndex: number) {
   const start = new Date(year, monthIndex, 1);
   const end = new Date(year, monthIndex + 1, 0);
 
   return {
-    start: formatDateInputValue(start),
-    end: formatDateInputValue(end),
+    start: toLocalDateKey(start),
+    end: toLocalDateKey(end),
   };
 }
 
@@ -117,16 +101,16 @@ function getPresetRange(preset: 'currentMonth' | 'prevMonth' | 'quarter' | 'year
     const start = new Date(year, quarterMonth, 1);
     const end = new Date(year, quarterMonth + 3, 0);
     return {
-      start: formatDateInputValue(start),
-      end: formatDateInputValue(end),
+      start: toLocalDateKey(start),
+      end: toLocalDateKey(end),
     };
   }
   if (preset === 'year') {
     const start = new Date(year, 0, 1);
     const end = new Date(year, 11, 31);
     return {
-      start: formatDateInputValue(start),
-      end: formatDateInputValue(end),
+      start: toLocalDateKey(start),
+      end: toLocalDateKey(end),
     };
   }
   return getMonthRange(year, month);

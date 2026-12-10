@@ -45,7 +45,6 @@ describe('financial documents and previews', () => {
     expect(sales.getInvoiceAmountToReturn(invoice)).toBe(100);
     expect(sales.getInvoiceBalance(invoice)).toBe(0);
     expect(customer.getInvoiceChangeAmount(invoice)).toBe(0);
-    expect(customer.getInvoiceAppliedPaidAmount(invoice)).toBe(500);
 
     const stillOwing = { ...invoice, netAmount: '850', returnedAmount: '150' };
     expect(sales.getInvoiceShownPaidAmount(stillOwing)).toBe(600);

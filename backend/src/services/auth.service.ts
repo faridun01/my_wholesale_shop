@@ -2,6 +2,7 @@ import jwt, { SignOptions } from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import prisma from '../db/prisma.js';
 import { securityConfig } from '../config/security.js';
+import { JWT_SECRET } from '../config/jwt.js';
 import {
   consumeBackupCode,
   generateBackupCodes,
@@ -10,14 +11,6 @@ import {
   hashBackupCode,
   verifyTotpToken,
 } from '../utils/two-factor.js';
-
-const JWT_SECRET: string = (() => {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET is required');
-  }
-  return secret;
-})();
 
 type PublicUser = {
   id: number;

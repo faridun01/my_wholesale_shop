@@ -1,4 +1,3 @@
-import React from 'react';
 import { FileText, Plus, Tag } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button, PageHeader } from '../UI';

@@ -2,14 +2,7 @@ import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../db/prisma.js';
 import { securityConfig } from '../config/security.js';
-
-const JWT_SECRET: string = (() => {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error('JWT_SECRET is required');
-  }
-  return secret;
-})();
+import { JWT_SECRET } from '../config/jwt.js';
 
 type AuthDbUser = {
   id: number;

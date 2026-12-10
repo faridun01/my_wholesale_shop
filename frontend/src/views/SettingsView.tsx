@@ -6,7 +6,6 @@ import {
   Warehouse,
   Users,
   User,
-  Shield,
   ShieldCheck,
   Star,
   Plus,
@@ -17,16 +16,12 @@ import {
   Settings as SettingsIcon,
   Eye,
   EyeOff,
-  Lock,
   CheckCircle2,
-  ChevronDown,
   Building2,
   ShieldAlert,
   X,
-  KeyRound,
   FileText,
-  AlertCircle,
-  BarChart3
+  BarChart3,
 } from 'lucide-react';
 import { m, AnimatePresence } from 'motion/react';
 import { clsx } from 'clsx';

@@ -5,10 +5,6 @@ export function getAuthToken() {
   return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 }
 
-export function getTokenPayload() {
-  return null;
-}
-
 export function getStoredUser() {
   return sessionStorage.getItem(USER_KEY) || localStorage.getItem(USER_KEY);
 }

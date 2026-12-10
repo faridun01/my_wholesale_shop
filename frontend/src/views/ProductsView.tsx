@@ -2,20 +2,11 @@ import { financialPost } from '../api/financialRequest';
 import { decimal } from '../utils/financial';
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import client from '../api/client';
 import * as ProductsApi from '../api/products.api';
 const {
   getProducts,
   mergeProduct,
 } = ProductsApi as any;
-import {
-  Edit,
-  Trash2,
-  X,
-  History,
-  Layers,
-  AlertTriangle,
-} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatMoney } from '../utils/format';
 import { getWarehouses } from '../api/warehouses.api';
@@ -37,12 +28,9 @@ import {
   createEmptyProductForm,
   detectCategoryName,
   extractMassKey,
-  formatCountWithUnit,
-  formatPriceInput,
   getDefaultPackaging,
   getPreferredPackaging,
   getStockBreakdown,
-  normalizeDisplayBaseUnit,
   normalizePackagings,
   normalizeProductFamilyName,
   type ProductFormData,
@@ -837,7 +825,6 @@ export default function ProductsView() {
 
         <ProductsModals
           isAdmin={isAdmin}
-          isLoading={isLoading}
           showAddModal={showAddModal}
           showEditModal={showEditModal}
           showTransferModal={showTransferModal}
@@ -864,7 +851,6 @@ export default function ProductsView() {
           transferUnitsPerPackage={transferUnitsPerPackage}
           transferAvailableFullPackages={transferAvailableFullPackages}
           transferRemainderUnits={transferRemainderUnits}
-          transferPackageQuantity={transferPackageQuantity}
           totalTransferUnits={totalTransferUnits}
           availableTransferStock={availableTransferStock}
           restockData={restockData}
@@ -899,7 +885,6 @@ export default function ProductsView() {
           handleReverseCorrectionWriteOff={handleReverseCorrectionWriteOff}
           handleOpenReturnWriteOffModal={handleOpenReturnWriteOffModal}
           handleOpenDeleteWriteOffConfirm={handleOpenDeleteWriteOffConfirm}
-          handleOpenWriteOffModal={handleOpenWriteOffModal}
           handleDeleteBatch={handleDeleteBatch}
           handleUpdateBatchCost={handleUpdateBatchCost}
           handleMergeProduct={handleMergeProduct}

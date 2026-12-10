@@ -21,7 +21,6 @@ interface ProductTransferModalProps {
   transferUnitsPerPackage: number;
   transferAvailableFullPackages: number;
   transferRemainderUnits: number;
-  transferPackageQuantity: number;
   totalTransferUnits: number;
   availableTransferStock: number | null;
   onClose: () => void;
@@ -38,7 +37,6 @@ export default function ProductTransferModal({
   transferUnitsPerPackage,
   transferAvailableFullPackages,
   transferRemainderUnits,
-  transferPackageQuantity,
   totalTransferUnits,
   availableTransferStock,
   onClose,

@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Clock3,
   FileText,
   Filter,
@@ -32,6 +31,7 @@ import toast from 'react-hot-toast';
 import client from '../api/client';
 import PaginationControls from '../components/common/PaginationControls';
 import { getCurrentUser, isAdminUser } from '../utils/userAccess';
+import { toLocalDateKey } from '../utils/format';
 
 function clsx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');
@@ -145,13 +145,6 @@ function startOfDay(date: Date) {
   const next = new Date(date);
   next.setHours(0, 0, 0, 0);
   return next;
-}
-
-function formatDateInputValue(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
 }
 
 function parseReminderDate(value: string) {
@@ -395,7 +388,7 @@ export default function RemindersView() {
     setSelectedReminder(null);
     setReminderForm({
       ...EMPTY_FORM,
-      dueDate: formatDateInputValue(selectedCalendarDate || new Date()),
+      dueDate: toLocalDateKey(selectedCalendarDate || new Date()),
     });
     setShowModal(true);
   };
@@ -405,7 +398,7 @@ export default function RemindersView() {
     setReminderForm({
       title: reminder.title,
       description: reminder.description || '',
-      dueDate: formatDateInputValue(parseReminderDate(reminder.dueDate)),
+      dueDate: toLocalDateKey(parseReminderDate(reminder.dueDate)),
       type: reminder.type || 'general',
     });
     setShowModal(true);
@@ -422,7 +415,7 @@ export default function RemindersView() {
     target.setDate(target.getDate() + offsetDays);
     setReminderForm((prev) => ({
       ...prev,
-      dueDate: formatDateInputValue(target),
+      dueDate: toLocalDateKey(target),
     }));
   };
 

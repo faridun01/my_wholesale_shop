@@ -13,10 +13,6 @@ const router = Router();
 const PAYMENT_EPSILON = 0.01;
 const isCustomerRole = (role?: string) => String(role || '').toUpperCase() === 'CUSTOMER';
 const isStaffRole = (role?: string) => !isCustomerRole(role);
-const normalizeNonNegative = (value: unknown) => {
-  const numeric = Number(value || 0);
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : 0;
-};
 
 const includeOrderDetails = {
   customer: true,

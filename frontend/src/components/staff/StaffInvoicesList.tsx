@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
-import { ChevronRight, Loader2, Receipt } from 'lucide-react';
+import { Ban, ChevronRight, Loader2, Receipt, RotateCcw } from 'lucide-react';
 import { getStaffInvoices, type StaffInvoiceStatus } from '../../api/staff.api';
 import { formatMoney } from '../../utils/format';
 import { getEffectiveStatus, getInvoiceAppliedPaidAmount, getInvoiceBalance, getInvoiceNetAmount } from '../../utils/salesViewUtils';
@@ -19,31 +19,41 @@ type StaffInvoicesListProps = {
   onOpenInvoice: (invoiceId: number) => void;
 };
 
-export function StaffInvoiceStatusBadge({ invoice }: { invoice: any }) {
+/**
+ * The invoice's payment status. `iconOnly` (the lists) shows just the icon; the label stays
+ * in the tooltip and for screen readers.
+ */
+export function StaffInvoiceStatusBadge({ invoice, iconOnly = false }: { invoice: any; iconOnly?: boolean }) {
   const status = getEffectiveStatus(invoice);
-  if (status === 'cancelled') {
-    return (
-      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-        Отменена
-      </span>
-    );
-  }
-
+  const neutral = 'border-slate-200 bg-slate-50 text-slate-500';
   // A fully returned invoice has nothing left to pay — not a debt.
-  if (getInvoiceNetAmount(invoice) <= 0 && Number(invoice?.returnedAmount || 0) > 0) {
+  const view =
+    status === 'cancelled'
+      ? { label: 'Отменена', chip: neutral, Icon: Ban }
+      : getInvoiceNetAmount(invoice) <= 0 && Number(invoice?.returnedAmount || 0) > 0
+        ? { label: 'Возврат', chip: neutral, Icon: RotateCcw }
+        : (() => {
+            const meta = STAFF_STATUS_META[status as StaffInvoiceStatus];
+            return { label: meta.label, chip: meta.chip, Icon: meta.icon };
+          })();
+
+  if (iconOnly) {
     return (
-      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-        Возврат
+      <span
+        role="img"
+        aria-label={view.label}
+        title={view.label}
+        className={clsx('inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border', view.chip)}
+      >
+        <view.Icon size={13} aria-hidden="true" />
       </span>
     );
   }
 
-  const meta = STAFF_STATUS_META[status as StaffInvoiceStatus];
-  const Icon = meta.icon;
   return (
-    <span className={clsx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold', meta.chip)}>
-      <Icon size={11} />
-      {meta.label}
+    <span className={clsx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold', view.chip)}>
+      <view.Icon size={11} aria-hidden="true" />
+      {view.label}
     </span>
   );
 }
@@ -145,7 +155,7 @@ export default function StaffInvoicesList({ userId, period, statusFilter, refres
                   <p className="text-sm font-black text-slate-900">№{invoice.id}</p>
                   <p className="truncate text-xs font-medium text-slate-500">{invoice.customer_name}</p>
                 </div>
-                <StaffInvoiceStatusBadge invoice={invoice} />
+                <StaffInvoiceStatusBadge invoice={invoice} iconOnly />
               </div>
               <div className="mt-2 flex items-end justify-between gap-2 border-t border-slate-100 pt-2">
                 <div className="text-[11px] text-slate-400">
@@ -163,7 +173,7 @@ export default function StaffInvoicesList({ userId, period, statusFilter, refres
       </div>
 
       {/* Desktop table */}
-      <div className="hidden overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xs md:block">
+      <div className="hidden overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xs md:block">
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200/80 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -173,7 +183,7 @@ export default function StaffInvoicesList({ userId, period, statusFilter, refres
               <th className="px-3 py-2.5 text-right">Сумма</th>
               <th className="px-3 py-2.5 text-right">Оплачено</th>
               <th className="px-3 py-2.5 text-right">Долг</th>
-              <th className="px-3 py-2.5 text-right">Статус</th>
+              <th className="w-12 px-2 py-2.5 text-center">Статус</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -187,14 +197,14 @@ export default function StaffInvoicesList({ userId, period, statusFilter, refres
                 >
                   <td className="px-3 py-2.5 font-bold text-slate-900">{invoice.id}</td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-slate-500">{formatInvoiceDate(invoice.createdAt)}</td>
-                  <td className="max-w-[180px] truncate px-3 py-2.5 font-medium">{invoice.customer_name}</td>
+                  <td className="max-w-[150px] truncate px-3 py-2.5 font-medium" title={invoice.customer_name}>{invoice.customer_name}</td>
                   <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">{formatMoney(getInvoiceNetAmount(invoice))}</td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-700">{formatMoney(getInvoiceAppliedPaidAmount(invoice))}</td>
                   <td className={clsx('px-3 py-2.5 text-right font-mono tabular-nums', balance > 0 ? 'font-bold text-rose-600' : 'text-slate-300')}>
                     {balance > 0 ? formatMoney(balance) : '—'}
                   </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <StaffInvoiceStatusBadge invoice={invoice} />
+                  <td className="w-12 px-2 py-2.5 text-center">
+                    <StaffInvoiceStatusBadge invoice={invoice} iconOnly />
                   </td>
                 </tr>
               );

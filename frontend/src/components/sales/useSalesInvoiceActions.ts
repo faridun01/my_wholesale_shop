@@ -37,7 +37,8 @@ const useSalesInvoiceActions = ({
   const [invoiceToDelete, setInvoiceToDelete] = React.useState<any | null>(null);
   const [isDeletingInvoice, setIsDeletingInvoice] = React.useState(false);
   const [deleteInvoiceError, setDeleteInvoiceError] = React.useState<string | null>(null);
-  const [needsForceDelete, setNeedsForceDelete] = React.useState(false);
+  // The server refuses to cancel an invoice with payments or returns (they must be cancelled first).
+  const [isCancelBlocked, setIsCancelBlocked] = React.useState(false);
 
   const fetchInvoiceDetails = async (id: number) => {
     try {
@@ -59,24 +60,24 @@ const useSalesInvoiceActions = ({
     }
     setInvoiceToDelete(inv);
     setDeleteInvoiceError(null);
-    setNeedsForceDelete(false);
+    setIsCancelBlocked(false);
   };
 
   const closeDeleteInvoiceModal = () => {
     if (isDeletingInvoice) return;
     setInvoiceToDelete(null);
     setDeleteInvoiceError(null);
-    setNeedsForceDelete(false);
+    setIsCancelBlocked(false);
   };
 
-  const confirmDeleteInvoice = async (force = false) => {
+  const confirmDeleteInvoice = async () => {
     if (!invoiceToDelete) return;
     const id = invoiceToDelete.id;
     setIsDeletingInvoice(true);
     setDeleteInvoiceError(null);
 
     try {
-      await client.delete(`/invoices/${id}${force ? '?force=true' : ''}`);
+      await client.delete(`/invoices/${id}`);
       toast.success('Накладная отменена, товар вернулся на склад');
       closeDeleteInvoiceModal();
 
@@ -90,10 +91,10 @@ const useSalesInvoiceActions = ({
       await fetchInvoices();
     } catch (err: any) {
       const message = err.response?.data?.error || err?.message || 'Ошибка при отмене накладной';
-      const isForceNeeded = !force && (message.includes('уже есть оплата') || message.includes('уже есть возврат'));
+      const isBlocked = message.includes('уже есть оплата') || message.includes('уже есть возврат');
 
-      if (isForceNeeded) {
-        setNeedsForceDelete(true);
+      if (isBlocked) {
+        setIsCancelBlocked(true);
         setDeleteInvoiceError(message);
       } else {
         setDeleteInvoiceError(message);
@@ -154,7 +155,7 @@ const useSalesInvoiceActions = ({
     confirmDeleteInvoice,
     isDeletingInvoice,
     deleteInvoiceError,
-    needsForceDelete,
+    isCancelBlocked,
   };
 };
 

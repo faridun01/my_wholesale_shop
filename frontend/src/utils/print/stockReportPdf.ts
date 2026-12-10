@@ -1,5 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { PDF_FONT_NAME, ensurePdfFont } from './pdfFont';
+import { buildSafeFilePart, formatDateTime } from './pdfCommon';
 
 type StockReportRow = {
   index: number;
@@ -26,68 +28,7 @@ const PDF_TEXT = {
   total: 'Итого позиций',
 } as const;
 
-const PDF_FONT_FILE = 'arial.ttf';
-const PDF_FONT_NAME = 'ArialUnicode';
-const PDF_FONT_URL = '/fonts/arial.ttf';
-const PDF_FONT_LOAD_ERROR = 'Не удалось загрузить PDF-шрифт';
-
-let fontBase64Promise: Promise<string> | null = null;
-
-const formatDateTime = (value: Date) =>
-  value.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
 const formatDateForFile = (value: Date) => value.toISOString().slice(0, 10);
-
-const buildSafeFilePart = (value: string) =>
-  String(value || 'vse-sklady')
-    .toLowerCase()
-    .replace(/\s+/g, '_')
-    .replace(/[^a-z0-9_-]+/gi, '') || 'vse-sklady';
-
-const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-
-  return btoa(binary);
-};
-
-const loadPdfFontBase64 = async () => {
-  if (!fontBase64Promise) {
-    fontBase64Promise = fetch(PDF_FONT_URL).then(async (response) => {
-      if (!response.ok) {
-        throw new Error(PDF_FONT_LOAD_ERROR);
-      }
-
-      return arrayBufferToBase64(await response.arrayBuffer());
-    });
-  }
-
-  return fontBase64Promise;
-};
-
-const ensurePdfFont = async (doc: jsPDF) => {
-  const fonts = doc.getFontList();
-  if (fonts[PDF_FONT_NAME]) {
-    return;
-  }
-
-  const base64Font = await loadPdfFontBase64();
-  doc.addFileToVFS(PDF_FONT_FILE, base64Font);
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'normal');
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'bold');
-};
 
 export async function downloadStockReportPdf({
   warehouseName,

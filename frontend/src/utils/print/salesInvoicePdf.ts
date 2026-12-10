@@ -1,51 +1,12 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { PDF_FONT_NAME, ensurePdfFont } from './pdfFont';
 import toast from 'react-hot-toast';
 import client from '../../api/client';
 import {
   prepareSalesInvoiceData,
   type PreparedSalesInvoiceData,
 } from './salesInvoicePrint';
-
-const PDF_FONT_FILE = 'arial.ttf';
-const PDF_FONT_NAME = 'ArialUnicode';
-const PDF_FONT_URL = '/fonts/arial.ttf';
-
-let fontBase64Promise: Promise<string> | null = null;
-
-const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
-
-const loadPdfFontBase64 = async () => {
-  if (!fontBase64Promise) {
-    fontBase64Promise = fetch(PDF_FONT_URL).then(async (response) => {
-      if (!response.ok) {
-        throw new Error('Не удалось загрузить PDF-шрифт');
-      }
-      return arrayBufferToBase64(await response.arrayBuffer());
-    });
-  }
-  return fontBase64Promise;
-};
-
-const ensurePdfFont = async (doc: jsPDF) => {
-  const fonts = doc.getFontList();
-  if (fonts[PDF_FONT_NAME]) {
-    return;
-  }
-  const base64Font = await loadPdfFontBase64();
-  doc.addFileToVFS(PDF_FONT_FILE, base64Font);
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'normal');
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'bold');
-};
 
 /**
  * Builds a jsPDF document that is 100% IDENTICAL in layout, structure,

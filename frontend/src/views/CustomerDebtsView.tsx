@@ -1,10 +1,9 @@
 import { decimal } from '../utils/financial';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Clock, Phone, Search, Store, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
-import { Badge, Card } from '../components/UI';
 import PaginationControls from '../components/common/PaginationControls';
 import { getCustomers, getCustomersStatementLines } from '../api/customers.api';
 import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';

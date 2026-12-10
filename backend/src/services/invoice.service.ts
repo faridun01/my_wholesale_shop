@@ -1,10 +1,10 @@
 import { decimal } from '../utils/financial.js';
 import prisma from '../db/prisma.js';
-import { addMoney, assertNoTax, balancePaidAmount, cumulativeValue, discountedUnit, discountAmount, fromCents, goodsReturnPaymentAdjustments, invoiceLines, isGoodsReturnPaymentAdjustment, lineTotal, percentText, quantity as wholeQuantity, refundSplit, saleTotals, toCents } from '../utils/financial.js';
+import { addMoney, assertNoTax, balancePaidAmount, cumulativeValue, discountAmount, fromCents, goodsReturnPaymentAdjustments, invoiceLines, isGoodsReturnPaymentAdjustment, lineTotal, percentText, quantity as wholeQuantity, refundSplit, saleTotals, toCents } from '../utils/financial.js';
 import { operationKey, requestHash, assertReplay, paymentMethod as validatePaymentMethod } from '../utils/financial-operation.js';
 import { StockService } from './stock.service.js';
 import { formatQuantityForInvoice, normalizeBaseUnitName } from '../utils/product-packaging.js';
-import { normalizeMoney, roundMoney, ceilMoney, getInvoiceStatus } from '../utils/money.js';
+import { normalizeMoney, roundMoney, getInvoiceStatus } from '../utils/money.js';
 import { PUBLIC_USER_SELECT } from '../utils/publicUser.js';
 
 const PAYMENT_EPSILON = 0.01;
@@ -30,9 +30,7 @@ function normalizeNonNegativeNumber(value: number, fieldName: string) {
   return normalized;
 }
 
-const calculateDiscountedUnitPrice = discountedUnit;
 const calculateLineTotal = lineTotal;
-const calculateInvoiceDiscountAmount = discountAmount;
 function calculateInvoiceNetAmount(totalAmount: unknown, discountPercent: unknown = 0, returnedAmount = 0) {
   return Math.max(0, addMoney(totalAmount, -discountAmount(totalAmount, discountPercent), -returnedAmount));
 }
@@ -717,8 +715,8 @@ export class InvoiceService {
   /**
    * Cancels an invoice and returns stock.
    */
-  static async cancelInvoice(invoiceId: number, userId: number, options?: { force?: boolean }) {
-    const force = Boolean(options?.force);
+  // An invoice with payments or returns is never cancelled: they are cancelled first.
+  static async cancelInvoice(invoiceId: number, userId: number) {
 
     return await prisma.$transaction(async (tx: any) => {
       // Lock the invoice row first so a double-submitted cancel can't race a
@@ -820,7 +818,6 @@ export class InvoiceService {
 
     if (!invoice) throw new Error('Invoice not found');
 
-    const invoiceItems: any[] = Array.isArray(invoice.items) ? invoice.items : [];
     const invoicePayments: any[] = Array.isArray(invoice.payments) ? invoice.payments : [];
     const invoiceReturns: any[] = Array.isArray((invoice as any).returns) ? (invoice as any).returns : [];
 

@@ -1,6 +1,6 @@
 import { startTransition } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { User, AlertCircle, CheckCircle2, RotateCcw, Search } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RotateCcw, Search } from 'lucide-react';
 import { clsx } from 'clsx';
 
 type CustomerOption = {

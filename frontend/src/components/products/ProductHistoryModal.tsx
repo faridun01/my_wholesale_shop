@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { clsx } from 'clsx';
 import { History, RotateCcw, X } from 'lucide-react';
 import { formatProductName } from '../../utils/productName';
 import { formatTransactionReason } from '../../utils/format';
+import { formatCountWithUnit, normalizePackageName } from '../../utils/productsViewUtils';
 
 interface ProductHistoryModalProps {
   isOpen: boolean;
@@ -15,7 +16,6 @@ interface ProductHistoryModalProps {
   onReverseCorrectionWriteOff?: (transactionId: number) => void | Promise<void>;
   onReturnWriteOff?: (transaction: any) => void | Promise<void>;
   onDeleteWriteOffPermanently?: (transaction: any) => void | Promise<void>;
-  onWriteOff?: () => void | Promise<void>;
 }
 
 const getTypeLabel = (type: string) => {
@@ -59,46 +59,6 @@ const getWriteOffStatusClassName = (status: string | null | undefined) =>
             : 'hidden',
   );
 
-const normalizePackageName = (value: string) => {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) return 'упаковка';
-  if (['мешок', 'мешка', 'мешков', 'bag'].includes(normalized)) return 'мешок';
-  if (['коробка', 'коробки', 'коробок', 'box'].includes(normalized)) return 'коробка';
-  if (['упаковка', 'упаковки', 'упаковок', 'pack'].includes(normalized)) return 'упаковка';
-  if (['пачка', 'пачки', 'пачек'].includes(normalized)) return 'пачка';
-  return normalized;
-};
-
-const pluralizeRu = (count: number, forms: [string, string, string]) => {
-  const abs = Math.abs(count) % 100;
-  const last = abs % 10;
-
-  if (abs > 10 && abs < 20) return forms[2];
-  if (last > 1 && last < 5) return forms[1];
-  if (last === 1) return forms[0];
-  return forms[2];
-};
-
-const formatCountWithUnit = (count: number, unit: string) => {
-  const intCount = Math.round(Number(count) || 0);
-  const normalized = String(unit || '').trim().toLowerCase();
-  const formsMap: Record<string, [string, string, string]> = {
-    'шт': ['шт', 'шт', 'шт'],
-    'штука': ['штука', 'штуки', 'штук'],
-    'пачка': ['пачка', 'пачки', 'пачек'],
-    'мешок': ['мешок', 'мешка', 'мешков'],
-    'коробка': ['коробка', 'коробки', 'коробок'],
-    'упаковка': ['упаковка', 'упаковки', 'упаковок'],
-    'флакон': ['флакон', 'флакона', 'флаконов'],
-    'ёмкость': ['ёмкость', 'ёмкости', 'ёмкостей'],
-    'емкость': ['ёмкость', 'ёмкости', 'ёмкостей'],
-    'бутылка': ['бутылка', 'бутылки', 'бутылок'],
-  };
-
-  const forms = formsMap[normalized] || [unit, unit, unit];
-  return `${intCount} ${pluralizeRu(intCount, forms)}`;
-};
-
 const getQuantityBreakdown = (rawQty: number, product: any) => {
   const baseUnit = product?.baseUnitName || 'шт';
   const qty = Number(rawQty || 0);
@@ -138,7 +98,6 @@ export default function ProductHistoryModal({
   onReverseCorrectionWriteOff,
   onReturnWriteOff,
   onDeleteWriteOffPermanently,
-  onWriteOff,
 }: ProductHistoryModalProps) {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'incoming' | 'writeoff' | 'returns'>('all');
 

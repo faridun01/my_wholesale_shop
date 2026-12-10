@@ -185,7 +185,6 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
         where: invoiceWhere,
         _sum: {
           netAmount: true,
-          paidAmount: true,
         },
       }),
       prisma.invoice.findMany({
@@ -284,7 +283,6 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
     const lowStock = filterAndSortLowStock((lowStockRaw as any[]).map(withBatchStock));
 
     const totalRevenue = Number(invoiceTotals._sum.netAmount || 0);
-    const totalPaid = Number(invoiceTotals._sum.paidAmount || 0);
 
     const totalDebts = Number(totalDebtsAggregate || 0);
 

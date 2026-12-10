@@ -46,7 +46,7 @@ router.get('/analytics', authorize(['ADMIN']), validateRequest({ query: commonRe
     const { start, end } = req.query;
     const whereClause = buildCancelledInvoiceWhere({ warehouseId, start, end });
 
-    const [invoices, products, customers, warehouses, batches, writeoffTransactions] = await Promise.all([
+    const [invoices, products, customers, batches, writeoffTransactions] = await Promise.all([
       prisma.invoice.findMany({
         where: whereClause,
         orderBy: { createdAt: 'asc' },
@@ -114,7 +114,6 @@ router.get('/analytics', authorize(['ADMIN']), validateRequest({ query: commonRe
           NOT: { name: { equals: DEFAULT_CUSTOMER_NAME, mode: 'insensitive' } },
         },
       }),
-      prisma.warehouse.findMany({ where: access.isAdmin ? { active: true } : { active: true, id: access.warehouseId ?? -1, city: access.city ?? undefined } }),
       prisma.productBatch.findMany({
         where: {
           remainingQuantity: { gt: 0 },
