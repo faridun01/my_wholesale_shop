@@ -182,3 +182,54 @@ export function buildCustomerDebtSummary(customers: DebtCustomer[]): CustomerDeb
     },
   );
 }
+
+export const customerSortOptions = [
+  { value: 'priority', label: 'Приоритет печати' },
+  { value: 'debt', label: 'Сначала должники' },
+  { value: 'paid', label: 'По сумме оплат' },
+  { value: 'purchased', label: 'По сумме покупок' },
+  { value: 'lastPurchase', label: 'По последней покупке' },
+  { value: 'name', label: 'По имени' },
+] as const;
+
+export type CustomerSortMode = (typeof customerSortOptions)[number]['value'];
+
+/** The order of customers on the debts page and in the reconciliation acts. */
+export function compareCustomersForSort(a: DebtCustomer, b: DebtCustomer, mode: CustomerSortMode): number {
+  if (mode === 'name') {
+    return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+  }
+
+  if (mode === 'paid') {
+    return decimal(getCustomerPaidTotal(b)).minus(decimal(getCustomerPaidTotal(a))).toNumber();
+  }
+
+  if (mode === 'purchased') {
+    return decimal(getCustomerPurchasedTotal(b)).minus(decimal(getCustomerPurchasedTotal(a))).toNumber();
+  }
+
+  if (mode === 'lastPurchase') {
+    return new Date(b.last_purchase_at || 0).getTime() - new Date(a.last_purchase_at || 0).getTime();
+  }
+
+  if (mode === 'priority') {
+    const debtDiff = decimal(getCustomerDebtTotal(b)).minus(decimal(getCustomerDebtTotal(a))).toNumber();
+    if (debtDiff !== 0) {
+      return debtDiff;
+    }
+
+    const lastPurchaseDiff = new Date(b.last_purchase_at || 0).getTime() - new Date(a.last_purchase_at || 0).getTime();
+    if (lastPurchaseDiff !== 0) {
+      return lastPurchaseDiff;
+    }
+
+    return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+  }
+
+  const debtDiff = decimal(getCustomerDebtTotal(b)).minus(decimal(getCustomerDebtTotal(a))).toNumber();
+  if (debtDiff !== 0) {
+    return debtDiff;
+  }
+
+  return decimal(getCustomerPurchasedTotal(b)).minus(decimal(getCustomerPurchasedTotal(a))).toNumber();
+}

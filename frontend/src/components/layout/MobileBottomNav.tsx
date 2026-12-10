@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { BookOpen, History, Menu, Package, ShoppingBag } from 'lucide-react';
+import { BookOpen, FileText, History, Menu, Package, ShoppingBag } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { clsx } from 'clsx';
 import { getCurrentUser, isCustomerUser } from '../../utils/userAccess';
@@ -24,6 +24,7 @@ const STAFF_TABS: PrimaryTab[] = [
 const CUSTOMER_TABS: PrimaryTab[] = [
   { to: '/catalog', icon: BookOpen, label: 'Каталог' },
   { to: '/pos', icon: ShoppingBag, label: 'Заказ', isCenter: true },
+  { to: '/my-statement', icon: FileText, label: 'Акт сверки' },
   { to: '/menu', icon: Menu, label: 'Меню' },
 ];
 

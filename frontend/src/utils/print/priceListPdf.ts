@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { PDF_FONT_NAME, ensurePdfFont } from './pdfFont';
 
 type PriceListRow = {
   index: number;
@@ -7,6 +8,8 @@ type PriceListRow = {
   pricePerUnit: string;
   unitsPerPackage: string;
   pricePerPackage: string;
+  /** When set, rows are grouped under a heading row with this name (sorted by category). */
+  group?: string;
 };
 
 type PriceListOptions = {
@@ -29,13 +32,6 @@ const PDF_TEXT = {
   page: 'Стр.',
 } as const;
 
-const PDF_FONT_FILE = 'arial.ttf';
-const PDF_FONT_NAME = 'ArialUnicode';
-const PDF_FONT_URL = '/fonts/arial.ttf';
-const PDF_FONT_LOAD_ERROR = 'Не удалось загрузить PDF-шрифт';
-
-let fontBase64Promise: Promise<string> | null = null;
-
 const formatDateTime = (value: Date) =>
   value.toLocaleString('ru-RU', {
     day: '2-digit',
@@ -52,45 +48,6 @@ const buildSafeFilePart = (value: string) =>
     .toLowerCase()
     .replace(/\s+/g, '_')
     .replace(/[^a-z0-9_-]+/gi, '') || 'vse-sklady';
-
-const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-
-  return btoa(binary);
-};
-
-const loadPdfFontBase64 = async () => {
-  if (!fontBase64Promise) {
-    fontBase64Promise = fetch(PDF_FONT_URL).then(async (response) => {
-      if (!response.ok) {
-        throw new Error(PDF_FONT_LOAD_ERROR);
-      }
-
-      return arrayBufferToBase64(await response.arrayBuffer());
-    });
-  }
-
-  return fontBase64Promise;
-};
-
-const ensurePdfFont = async (doc: jsPDF) => {
-  const fonts = doc.getFontList();
-  if (fonts[PDF_FONT_NAME]) {
-    return;
-  }
-
-  const base64Font = await loadPdfFontBase64();
-  doc.addFileToVFS(PDF_FONT_FILE, base64Font);
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'normal');
-  doc.addFont(PDF_FONT_FILE, PDF_FONT_NAME, 'bold');
-};
 
 export async function downloadPriceListPdf({
   warehouseName,
@@ -132,13 +89,13 @@ export async function downloadPriceListPdf({
     startY: 33,
     margin: { left: margin, right: margin, bottom: 10 },
     head: [[PDF_TEXT.number, PDF_TEXT.item, PDF_TEXT.pricePerUnit, PDF_TEXT.unitsPerPackage, PDF_TEXT.pricePerPackage]],
-    body: rows.map((row) => [
-      String(row.index),
-      row.name,
-      row.pricePerUnit,
-      row.unitsPerPackage,
-      row.pricePerPackage
-    ]),
+    body: rows.flatMap((row, position) => {
+      const line = [String(row.index), row.name, row.pricePerUnit, row.unitsPerPackage, row.pricePerPackage];
+      const startsGroup = row.group !== undefined && row.group !== rows[position - 1]?.group;
+      return startsGroup
+        ? [[{ content: row.group || '', colSpan: 5, styles: { fontStyle: 'bold' as const, halign: 'left' as const, fillColor: [245, 245, 245] as [number, number, number] } }], line]
+        : [line];
+    }),
     theme: 'grid',
     styles: {
       font: PDF_FONT_NAME,

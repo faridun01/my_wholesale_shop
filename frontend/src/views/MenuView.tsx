@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CreditCard,
   Download,
+  FileText,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -141,6 +142,19 @@ export default function MenuView() {
                   <ShoppingBag size={18} />
                 </div>
                 <span className="text-sm font-bold text-slate-900">Оформить заказ</span>
+              </div>
+              <ChevronRight size={16} className="text-slate-300" />
+            </Link>
+
+            <Link
+              to="/my-statement"
+              className="flex items-center justify-between p-3.5 transition-colors hover:bg-slate-50 active:bg-slate-100/70"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                  <FileText size={18} />
+                </div>
+                <span className="text-sm font-bold text-slate-900">Акт сверки и долг</span>
               </div>
               <ChevronRight size={16} className="text-slate-300" />
             </Link>

@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Calendar,
+  FileText,
   History,
   Landmark,
   LayoutDashboard,
@@ -33,6 +34,7 @@ export const navItems: NavItem[] = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Дашборд', section: 'Управление' },
   { to: '/pos', icon: ShoppingBag, label: 'Продажа', section: 'Управление' },
   { to: '/catalog', icon: BookOpen, label: 'Каталог', section: 'Управление' },
+  { to: '/my-statement', icon: FileText, label: 'Акт сверки', section: 'Управление' },
   { to: '/products', icon: Package, label: 'Товары', section: 'Управление' },
   { to: '/sales', icon: History, label: 'История продаж', section: 'Управление' },
   { to: '/my-cash', icon: Wallet, label: 'Моя касса', section: 'Управление' },
@@ -54,7 +56,11 @@ export function getFilteredNavItems(user: AppUser): NavItem[] {
   return navItems
     .filter((item) => {
       if (isCustomer) {
-        return item.to === '/catalog' || item.to === '/pos';
+        return item.to === '/catalog' || item.to === '/pos' || item.to === '/my-statement';
+      }
+      // The portal's own statement page; staff use Клиенты / Долги.
+      if (item.to === '/my-statement') {
+        return false;
       }
 
       // Staff hand their own cash over; an administrator's cash is the main cash. Kept for

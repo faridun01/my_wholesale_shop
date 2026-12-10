@@ -1,5 +1,4 @@
-import { decimal } from '../utils/financial.js';
-import { addMoney, balancePaidAmount, discountAmount } from '../utils/financial.js';
+import { statementInvoiceAmounts } from '../services/customer-statement.service.js';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma.js';
@@ -64,10 +63,6 @@ const findCustomerByNormalizedName = async (name: string, excludeCustomerId?: nu
       customer.id !== excludeCustomerId && normalizeCustomerName(customer.name) === normalizedName,
     ) || null
   );
-};
-
-const getInvoiceBalance = (invoice: { netAmount: number; paidAmount: number; payments?: any[] }) => {
-  return Math.max(0, decimal(invoice.netAmount || 0).minus(decimal(balancePaidAmount(invoice.payments || [], invoice.paidAmount))).toNumber());
 };
 
 const getCustomerSegment = (params: {
@@ -572,10 +567,13 @@ router.get('/:id/history', async (req: AuthRequest, res, next) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
+    // A non-admin is always held to their own warehouse; an administrator may narrow the
+    // statement to the warehouse they are looking at, so it matches the debts screen.
+    const warehouseId = getScopedWarehouseId(access, req.query.warehouseId || req.query.warehouse_id);
     const where = {
       customerId,
       cancelled: false,
-      ...(access.isAdmin ? {} : { warehouseId: access.warehouseId ?? -1 }),
+      ...(warehouseId ? { warehouseId } : {}),
     };
 
     const [invoices, total] = await Promise.all([
@@ -596,7 +594,8 @@ router.get('/:id/history', async (req: AuthRequest, res, next) => {
         },
         skip,
         take: limit,
-        orderBy: { createdAt: 'desc' },
+        // id breaks createdAt ties so paging through a long history never skips a row.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       prisma.invoice.count({ where }),
     ]);
@@ -605,10 +604,7 @@ router.get('/:id/history', async (req: AuthRequest, res, next) => {
 
     const history = invoices.map((invoice: any) => ({
       ...invoice,
-      saleBasisAmount: addMoney(invoice.totalAmount, -discountAmount(invoice.totalAmount, invoice.discount)),
-      invoiceBalance: getInvoiceBalance(invoice),
-      grossPaidAmount: addMoney(...(invoice.payments || []).filter((payment: any) => Number(payment.amount) > 0).map((payment: any) => payment.amount)),
-      balancePaidAmount: balancePaidAmount(invoice.payments || [], invoice.paidAmount),
+      ...statementInvoiceAmounts(invoice),
       paymentEvents: (invoice.payments || []).map((payment: any) => ({
         id: payment.id,
         amount: payment.amount,

@@ -1,14 +1,14 @@
 import { decimal } from '../utils/financial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Clock, Phone, Printer, Search, Store, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Phone, Search, Store, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 import { Badge, Card } from '../components/UI';
 import PaginationControls from '../components/common/PaginationControls';
 import { getCustomerHistory, getCustomers } from '../api/customers.api';
 import { getWarehouses } from '../api/warehouses.api';
-import { formatCount, formatMoney, roundMoney } from '../utils/format';
+import { formatCount, formatMoney, toLocalDateKey } from '../utils/format';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
 import {
   customerMatchesPaymentFilter,
@@ -21,12 +21,30 @@ import {
   getCustomerPurchasedTotalByFilter,
   getCustomerPurchasedTotal,
   hasCustomerPurchases,
+  compareCustomersForSort,
+  customerSortOptions,
+  type CustomerSortMode,
   type DebtCustomer,
 } from '../utils/customerDebt';
 import { printCustomerReconciliationBatch } from '../utils/print/customerInvoicePrint';
+import { type StatementAction } from '../components/common/StatementActionButtons';
+import StatementExportDialog, { StatementExportTrigger } from '../components/common/StatementExportDialog';
+import {
+  UNPAID_SCOPE_LABEL,
+  buildStatementRow,
+  buildStatementRows,
+  onlyUnpaidInvoices,
+  sumStatementRows,
+  toFileNamePart,
+  withLineTotals,
+  type StatementCustomer,
+  type StatementSourceInvoice,
+} from '../utils/customerStatement';
+import { allSettledWithConcurrency } from '../utils/async';
 
 const pageSize = 10;
 const PAYMENT_EPSILON = 0.01;
+const HISTORY_FETCH_CONCURRENCY = 6;
 
 type DebtFilter = 'all' | 'paid' | 'partial' | 'unpaid';
 
@@ -65,16 +83,8 @@ const filterTabs: Array<{ key: DebtFilter; label: string }> = [
   { key: 'unpaid', label: 'Не оплачено' },
 ];
 
-const sortOptions = [
-  { value: 'priority', label: 'Приоритет печати' },
-  { value: 'debt', label: 'Сначала должники' },
-  { value: 'paid', label: 'По сумме оплат' },
-  { value: 'purchased', label: 'По сумме покупок' },
-  { value: 'lastPurchase', label: 'По последней покупке' },
-  { value: 'name', label: 'По имени' },
-] as const;
-
-type SortMode = (typeof sortOptions)[number]['value'];
+const sortOptions = customerSortOptions;
+type SortMode = CustomerSortMode;
 
 const sectionTabClassName = ({ isActive }: { isActive: boolean }) =>
   [
@@ -102,7 +112,9 @@ export default function CustomerDebtsView() {
   const [statusFilter, setStatusFilter] = useState<DebtFilter>('all');
   const [sortBy, setSortBy] = useState<SortMode>('debt');
   const [currentPage, setCurrentPage] = useState(1);
-  const [isExportingInvoices, setIsExportingInvoices] = useState(false);
+  const [statementBusy, setStatementBusy] = useState<StatementAction | null>(null);
+  const [isStatementDialogOpen, setIsStatementDialogOpen] = useState(false);
+  const [statementSort, setStatementSort] = useState<SortMode>('debt');
   const [customerHistories, setCustomerHistories] = useState<Record<number, StatementInvoice[]>>({});
 
   const handleWarehouseSelect = (id: string) => {
@@ -143,6 +155,8 @@ export default function CustomerDebtsView() {
   };
 
   useEffect(() => {
+    // Invoice lines loaded for another warehouse must not be shown under this one.
+    setCustomerHistories({});
     fetchCustomers();
   }, [selectedWarehouseId]);
 
@@ -200,42 +214,7 @@ export default function CustomerDebtsView() {
         }
       }
 
-      if (sortBy === 'name') {
-        return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
-      }
-
-      if (sortBy === 'paid') {
-        return decimal(getCustomerPaidTotal(b)).minus(decimal(getCustomerPaidTotal(a))).toNumber();
-      }
-
-      if (sortBy === 'purchased') {
-        return decimal(getCustomerPurchasedTotal(b)).minus(decimal(getCustomerPurchasedTotal(a))).toNumber();
-      }
-
-      if (sortBy === 'lastPurchase') {
-        return new Date(b.last_purchase_at || 0).getTime() - new Date(a.last_purchase_at || 0).getTime();
-      }
-
-      if (sortBy === 'priority') {
-        const debtDiff = decimal(getCustomerDebtTotal(b)).minus(decimal(getCustomerDebtTotal(a))).toNumber();
-        if (debtDiff !== 0) {
-          return debtDiff;
-        }
-
-        const lastPurchaseDiff = new Date(b.last_purchase_at || 0).getTime() - new Date(a.last_purchase_at || 0).getTime();
-        if (lastPurchaseDiff !== 0) {
-          return lastPurchaseDiff;
-        }
-
-        return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
-      }
-
-      const debtDiff = decimal(getCustomerDebtTotal(b)).minus(decimal(getCustomerDebtTotal(a))).toNumber();
-      if (debtDiff !== 0) {
-        return debtDiff;
-      }
-
-      return decimal(getCustomerPurchasedTotal(b)).minus(decimal(getCustomerPurchasedTotal(a))).toNumber();
+      return compareCustomersForSort(a, b, sortBy);
     });
   }, [filteredCustomers, sortBy, statusFilter]);
 
@@ -314,6 +293,12 @@ export default function CustomerDebtsView() {
     }
   }, [currentPage, totalPages]);
 
+  // Changes only when the visible customers or their figures change: a focus refresh that
+  // returns the same numbers does not reload every visible customer's full history.
+  const visibleHistoryKey = paginatedCustomers
+    .map((customer) => `${customer.id}:${customer.balance}:${customer.total_paid}:${customer.invoice_count}`)
+    .join('|');
+
   useEffect(() => {
     if (!isAdmin || paginatedCustomers.length === 0) {
       return;
@@ -325,7 +310,7 @@ export default function CustomerDebtsView() {
       const results = await Promise.allSettled(
         paginatedCustomers.map(async (customer) => ({
           customerId: customer.id,
-          invoices: (await getCustomerHistory(customer.id)) as StatementInvoice[],
+          invoices: (await getCustomerHistory(customer.id, { warehouseId: selectedWarehouseId })) as StatementInvoice[],
         })),
       );
 
@@ -349,71 +334,18 @@ export default function CustomerDebtsView() {
     return () => {
       isCancelled = true;
     };
-  }, [isAdmin, paginatedCustomers]);
+    // paginatedCustomers is read through visibleHistoryKey, which captures what matters.
+  }, [isAdmin, visibleHistoryKey, selectedWarehouseId]);
 
-  const getInvoiceSubtotal = (invoice: StatementInvoice) => {
-    const storedTotal = Math.max(0, Number(invoice?.totalAmount || 0));
-    if (storedTotal > PAYMENT_EPSILON) {
-      return storedTotal;
-    }
-
-    const itemsSubtotal = Array.isArray(invoice?.items)
-      ? invoice.items.reduce((sum: number, item: any) => {
-          const storedLineTotal = Number(item?.totalPrice || 0);
-          if (storedLineTotal > PAYMENT_EPSILON) {
-            return roundMoney(decimal(sum).plus(decimal(storedLineTotal)).toNumber());
-          }
-
-          const quantity = Number(item?.quantity || 0);
-          const price = Number(item?.sellingPrice || 0);
-          return roundMoney(decimal(sum).plus(decimal(roundMoney(decimal(quantity).times(decimal(price)).toNumber()))).toNumber());
-        }, 0)
-      : 0;
-
-    return roundMoney(itemsSubtotal);
-  };
-
-  const getInvoiceDiscountAmount = (invoice: StatementInvoice) => {
-    const subtotal = getInvoiceSubtotal(invoice);
-    const discount = Number(invoice?.discount || 0);
-    return roundMoney(decimal(subtotal).times(decimal(discount).div(decimal(100))).toNumber());
-  };
-
-  const getInvoiceNetAmount = (invoice: StatementInvoice) => {
-    const storedNet = Math.max(0, Number(invoice?.netAmount || 0));
-    if (storedNet > PAYMENT_EPSILON) {
-      return storedNet;
-    }
-
-    const subtotal = getInvoiceSubtotal(invoice);
-    const discountAmount = getInvoiceDiscountAmount(invoice);
-    const returnedAmount = Number(invoice?.returnedAmount || 0);
-    const calculatedNet = roundMoney(decimal(subtotal).minus(decimal(discountAmount)).minus(decimal(returnedAmount)).toNumber());
-
-    return roundMoney(Math.max(0, calculatedNet));
-  };
-
-  const getInvoicePaidAmount = (invoice: StatementInvoice) => Math.max(0, Number(invoice?.paidAmount || 0));
-
-  const getInvoiceAppliedPaidAmount = (invoice: StatementInvoice) =>
-    Math.min(getInvoicePaidAmount(invoice), getInvoiceNetAmount(invoice));
-
-  const getInvoicesDebtTotal = (invoices: StatementInvoice[]) =>
-    invoices.reduce((sum, invoice) => {
-      const storedBalance = Math.max(0, Number(invoice?.invoiceBalance || 0));
-      if (storedBalance > PAYMENT_EPSILON) {
-        return decimal(sum).plus(decimal(storedBalance)).toNumber();
-      }
-
-      const computedBalance = decimal(getInvoiceNetAmount(invoice)).minus(decimal(getInvoiceAppliedPaidAmount(invoice))).toNumber();
-      return decimal(sum).plus(decimal(computedBalance > PAYMENT_EPSILON ? computedBalance : 0)).toNumber();
-    }, 0);
-
-  const getInvoicesNetTotal = (invoices: StatementInvoice[]) =>
-    invoices.reduce((sum, invoice) => decimal(sum).plus(decimal(getInvoiceNetAmount(invoice))).toNumber(), 0);
-
-  const getInvoicesPaidTotal = (invoices: StatementInvoice[]) =>
-    invoices.reduce((sum, invoice) => decimal(sum).plus(decimal(getInvoiceAppliedPaidAmount(invoice))).toNumber(), 0);
+  // Every figure below comes from the shared statement rule (utils/customerStatement), the
+  // same one the server applies to the customer list, so the screen and the act agree.
+  const getInvoicesTotals = (invoices: StatementInvoice[]) =>
+    sumStatementRows(buildStatementRows(invoices as unknown as StatementSourceInvoice[]));
+  const getInvoicesNetTotal = (invoices: StatementInvoice[]) => getInvoicesTotals(invoices).amount;
+  const getInvoicesPaidTotal = (invoices: StatementInvoice[]) => getInvoicesTotals(invoices).paid;
+  const getInvoicesDebtTotal = (invoices: StatementInvoice[]) => getInvoicesTotals(invoices).balance;
+  const getStatementInvoiceStatus = (invoice: StatementInvoice): Exclude<DebtFilter, 'all'> =>
+    buildStatementRow(invoice as unknown as StatementSourceInvoice).status;
 
   const getVisibleInvoicesForCustomer = (customer: DebtCustomer) => {
     const historyInvoices = customerHistories[customer.id];
@@ -424,119 +356,131 @@ export default function CustomerDebtsView() {
     return historyInvoices.filter((invoice) => statusFilter === 'all' || getStatementInvoiceStatus(invoice) === statusFilter);
   };
 
-  const getStatementInvoiceStatus = (invoice: StatementInvoice): Exclude<DebtFilter, 'all'> => {
-    if (String(invoice?.status || '').toLowerCase() === 'paid') {
-      return 'paid';
+  const selectedWarehouseName =
+    warehouses.find((warehouse) => String(warehouse.id) === String(selectedWarehouseId))?.name || '';
+
+  // Sellers get these figures masked to zero; a statement made from them would be false.
+  // On the "all" tab the statement lists debtors only; the paid/partial/unpaid tabs keep
+  // exactly the customers they show.
+  const statementCandidates = useMemo(
+    () =>
+      statusFilter === 'all'
+        ? filteredCustomers.filter((customer) => getCustomerDebtTotal(customer) > PAYMENT_EPSILON)
+        : filteredCustomers,
+    [filteredCustomers, statusFilter],
+  );
+
+  const openStatementDialog = () => {
+    if (statementCandidates.length === 0) {
+      toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
+      return;
     }
-
-    const paidAmount = Math.max(0, Number(invoice?.paidAmount || 0));
-    const balance = Math.max(0, Number(invoice?.invoiceBalance || 0));
-
-    if (balance <= PAYMENT_EPSILON) {
-      return 'paid';
-    }
-
-    if (paidAmount > PAYMENT_EPSILON) {
-      return 'partial';
-    }
-
-    return 'unpaid';
+    // Starts from the page's order; changing it here affects the act only.
+    setStatementSort(sortBy);
+    setIsStatementDialogOpen(true);
   };
 
-  const getBatchCustomerStatusLabel = (invoices: StatementInvoice[]) => {
-    const uniqueStatuses = Array.from(new Set(invoices.map((invoice) => getStatementInvoiceStatus(invoice))));
+  const handleStatement = async (action: StatementAction) => {
+    if (!isAdmin || statementBusy) return;
 
-    if (uniqueStatuses.length === 1) {
-      return getDebtFilterLabel(uniqueStatuses[0]);
-    }
+    // In the order chosen in the dialog.
+    const statementCustomers = [...statementCandidates].sort((a, b) => compareCustomersForSort(a, b, statementSort));
 
-    return 'Смешанные статусы';
-  };
-
-  // Sellers get these figures masked to zero; a statement printed from them would be false.
-  const handlePrint = async () => {
-    if (!isAdmin) return;
-    if (sortedCustomers.length === 0) {
-      toast.error('Нет клиентов для выгрузки');
+    if (statementCustomers.length === 0) {
+      toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
       return;
     }
 
-    setIsExportingInvoices(true);
+    setStatementBusy(action);
     try {
-      const selectedFilter = filterTabs.find((tab) => tab.key === statusFilter)?.label || 'Все';
-      const selectedSort = sortOptions.find((option) => option.value === sortBy)?.label || 'Сортировка';
-      const histories = await Promise.allSettled(
-        sortedCustomers.map(async (customer) => ({
-          customerId: customer.id,
-          invoices: (await getCustomerHistory(customer.id)) as StatementInvoice[],
-        })),
-      );
+      const selectedFilter =
+        statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label || 'Все';
+      const selectedSort = sortOptions.find((option) => option.value === statementSort)?.label || 'Сортировка';
+      // The same warehouse as the list on screen, so the act and the page show the same figures.
+      const histories = await allSettledWithConcurrency(statementCustomers, HISTORY_FETCH_CONCURRENCY, async (customer) => ({
+        customerId: customer.id,
+        invoices: (await getCustomerHistory(customer.id, { warehouseId: selectedWarehouseId })) as StatementInvoice[],
+      }));
+
+      const failedCount = histories.filter((result) => result.status === 'rejected').length;
+      if (failedCount > 0) {
+        // A statement missing some customers' invoices would be wrong, not just incomplete.
+        toast.error(`Не удалось загрузить накладные ${formatCount(failedCount)} клиентов. Попробуйте ещё раз.`);
+        return;
+      }
+
       const historyByCustomerId = histories.reduce<Record<number, StatementInvoice[]>>((acc, result) => {
         if (result.status === 'fulfilled') {
           acc[result.value.customerId] = Array.isArray(result.value.invoices) ? result.value.invoices : [];
         }
         return acc;
       }, {});
-      const printableCustomers = sortedCustomers
-        .map((customer) => {
-          const invoices = (historyByCustomerId[customer.id] || []).filter(
-            (invoice) => statusFilter === 'all' || getStatementInvoiceStatus(invoice) === statusFilter,
-          );
-          const customerStatus = getCustomerPaymentStatus(customer);
-          const purchasedTotal =
-            invoices.length > 0
-              ? getInvoicesNetTotal(invoices)
-              : statusFilter === 'all'
-                ? getCustomerPurchasedTotal(customer)
-                : getCustomerPurchasedTotalByFilter(customer, statusFilter);
-          const paidTotal =
-            invoices.length > 0
-              ? getInvoicesPaidTotal(invoices)
-              : statusFilter === 'all'
-                ? getCustomerPaidTotal(customer)
-                : getCustomerPaidTotalByFilter(customer, statusFilter);
-          const debtTotal =
-            invoices.length > 0
-              ? getInvoicesDebtTotal(invoices)
-              : statusFilter === 'all'
-                ? getCustomerDebtTotal(customer)
-                : Math.max(0, decimal(purchasedTotal).minus(decimal(paidTotal)).toNumber());
 
-          return {
+      const printableCustomers: StatementCustomer[] = statementCustomers
+        .map((customer) => {
+          // "Все" (debtors): each sheet lists the invoices still owed on. A status tab
+          // lists exactly the invoices of that status.
+          const history = historyByCustomerId[customer.id] || [];
+          const invoices =
+            statusFilter === 'all'
+              ? (onlyUnpaidInvoices(history as unknown as StatementSourceInvoice[]) as unknown as StatementInvoice[])
+              : history.filter((invoice) => getStatementInvoiceStatus(invoice) === statusFilter);
+          const statementCustomer: StatementCustomer = {
             id: customer.id,
             name: customer.name || 'Без имени',
             phone: customer.phone || undefined,
-            purchasedTotal,
-            paidTotal,
-            debtTotal,
+            // Debtors tab: the summary table shows the customer's whole figures (same
+            // warehouse scope as the list); the customer's own sheet lists the unpaid
+            // invoices, whose remaining total is that same debt.
+            purchasedTotal: getCustomerPurchasedTotal(customer),
+            paidTotal: getCustomerPaidTotal(customer),
+            debtTotal: getCustomerDebtTotal(customer),
             statusLabel:
               statusFilter === 'all'
-                ? customerPaymentStatusMeta[customerStatus].label
+                ? customerPaymentStatusMeta[getCustomerPaymentStatus(customer)].label
                 : getDebtFilterLabel(statusFilter),
-            invoices,
+            invoices: invoices as unknown as StatementSourceInvoice[],
+            currentDebt: statusFilter === 'all' ? undefined : getCustomerDebtTotal(customer),
+            scopeLabel: statusFilter === 'all' ? UNPAID_SCOPE_LABEL : getDebtFilterLabel(statusFilter).toLowerCase(),
           };
+          // A status tab: the summary row is the total of that status's invoices.
+          return statusFilter === 'all' ? statementCustomer : withLineTotals(statementCustomer);
         })
-        .filter((customer) => customer.invoices.length > 0 || customer.purchasedTotal > PAYMENT_EPSILON || customer.debtTotal > PAYMENT_EPSILON);
+        .filter((customer) => customer.invoices.length > 0);
 
       if (printableCustomers.length === 0) {
         toast.error(`По фильтру "${selectedFilter}" список пуст`);
         return;
       }
 
+      const subtitle = [selectedFilter, selectedWarehouseName ? `Склад: ${selectedWarehouseName}` : 'Все склады', selectedSort].join(' · ');
+      if (action === 'download') {
+        const { downloadReconciliationPdf } = await import('../utils/print/reconciliationPdf');
+        await downloadReconciliationPdf({
+          customers: printableCustomers,
+          subtitle,
+          fileName: `Акт_сверки_${toFileNamePart(selectedFilter)}_${toLocalDateKey(new Date())}`,
+        });
+        toast.success('Акт сверки скачан');
+        setIsStatementDialogOpen(false);
+        return;
+      }
+
       const result = printCustomerReconciliationBatch({
         customers: printableCustomers,
-        filterLabel: selectedFilter,
+        filterLabel: subtitle,
         sortLabel: selectedSort,
       });
 
       if (!result.ok) {
         toast.error('Не удалось подготовить акт сверки');
-        return;
+      } else {
+        setIsStatementDialogOpen(false);
       }
     } catch {
       toast.error('Не удалось подготовить акт сверки');
     } finally {
-      setIsExportingInvoices(false);
+      setStatementBusy(null);
     }
   };
 
@@ -572,15 +516,11 @@ export default function CustomerDebtsView() {
               </div>
             )}
             {isAdmin && (
-              <button
-                type="button"
-                onClick={handlePrint}
-                disabled={isExportingInvoices || filteredCustomers.length === 0}
-                className="flex items-center gap-2 rounded-full border border-slate-200/70 bg-white px-5 py-2.5 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Printer size={15} />
-                <span>{isExportingInvoices ? 'Подготовка...' : 'Печать акта сверки'}</span>
-              </button>
+              <StatementExportTrigger
+                onClick={openStatementDialog}
+                isActive={isStatementDialogOpen}
+                disabled={filteredCustomers.length === 0}
+              />
             )}
           </div>
         </div>
@@ -616,15 +556,13 @@ export default function CustomerDebtsView() {
               </div>
             )}
             {isAdmin && (
-              <button
-                type="button"
-                onClick={handlePrint}
-                disabled={isExportingInvoices || filteredCustomers.length === 0}
-                className="hidden md:flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
-                title="Печать акта сверки"
-              >
-                <Printer size={14} />
-              </button>
+              <StatementExportTrigger
+                compact
+                onClick={openStatementDialog}
+                isActive={isStatementDialogOpen}
+                disabled={filteredCustomers.length === 0}
+                label="Акт"
+              />
             )}
           </div>
         </div>
@@ -997,6 +935,34 @@ export default function CustomerDebtsView() {
           />
         </div>
       </div>
+
+      {isAdmin && (
+        <StatementExportDialog
+          isOpen={isStatementDialogOpen}
+          onClose={() => setIsStatementDialogOpen(false)}
+          title="Акт сверки"
+          summary={
+            <>
+              {statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label}
+              {' · '}
+              {selectedWarehouseName ? `Склад: ${selectedWarehouseName}` : 'Все склады'}
+              {' · '}
+              клиентов: <strong>{statementCandidates.length}</strong>
+              {searchTerm.trim() ? <> · поиск: «{searchTerm.trim()}»</> : null}
+              <br />
+              {statusFilter === 'all'
+                ? 'Для каждого клиента — лист с неоплаченными накладными.'
+                : 'Для каждого клиента — лист с накладными этого статуса.'}
+            </>
+          }
+          sortOptions={sortOptions}
+          sortValue={statementSort}
+          onSortChange={setStatementSort}
+          busy={statementBusy}
+          onPrint={() => handleStatement('print')}
+          onDownload={() => handleStatement('download')}
+        />
+      )}
     </div>
   );
 }

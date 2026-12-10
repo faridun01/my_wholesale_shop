@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileText, Plus, Tag } from 'lucide-react';
+import { clsx } from 'clsx';
 import { Button, PageHeader } from '../UI';
 
 interface ProductsPageHeaderProps {
@@ -9,6 +10,8 @@ interface ProductsPageHeaderProps {
   onAddProduct: () => void;
   onExportStockReport: () => void;
   onExportPriceList: () => void;
+  isExportingStockReport?: boolean;
+  isPriceListOpen?: boolean;
 }
 
 export default function ProductsPageHeader({
@@ -18,6 +21,8 @@ export default function ProductsPageHeader({
   onAddProduct,
   onExportStockReport,
   onExportPriceList,
+  isExportingStockReport = false,
+  isPriceListOpen = false,
 }: ProductsPageHeaderProps) {
   return (
     <PageHeader
@@ -32,8 +37,11 @@ export default function ProductsPageHeader({
             icon={<FileText size={15} />}
             onClick={onExportStockReport}
             disabled={!filteredProductsCount}
+            isLoading={isExportingStockReport}
+            aria-busy={isExportingStockReport}
+            className={clsx('active:scale-[0.97]', isExportingStockReport && 'ring-2 ring-slate-300')}
           >
-            Скачать остаток
+            {isExportingStockReport ? 'Скачивание…' : 'Скачать остаток'}
           </Button>
 
           <Button
@@ -42,6 +50,8 @@ export default function ProductsPageHeader({
             icon={<Tag size={15} />}
             onClick={onExportPriceList}
             disabled={!filteredProductsCount}
+            aria-pressed={isPriceListOpen}
+            className={clsx('active:scale-[0.97]', isPriceListOpen && 'ring-2 ring-slate-300')}
           >
             Скачать прайс
           </Button>

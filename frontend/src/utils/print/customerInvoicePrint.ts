@@ -3,6 +3,7 @@ import { addMoney } from '../financial';
 import { formatMoney, formatTransactionReason } from '../format';
 
 import { buildDocumentHtml, createHiddenPrintFrame, escapeHtml, printAndClose } from './customerInvoice/shared';
+import { STATEMENT_EPSILON, getStatementCustomerDetail, type StatementCustomer } from '../customerStatement';
 
 const PAYMENT_EPSILON = 0.01;
 
@@ -113,16 +114,7 @@ export interface CustomerInvoicesBatchCustomer {
   invoices: CustomerInvoicePrintOptions[];
 }
 
-export interface CustomerReconciliationBatchCustomer {
-  id: number;
-  name: string;
-  phone?: string;
-  purchasedTotal: number;
-  paidTotal: number;
-  debtTotal: number;
-  statusLabel: string;
-  invoices: any[];
-}
+export type CustomerReconciliationBatchCustomer = StatementCustomer;
 
 interface BatchCustomerInvoicePrintOptions {
   customers: CustomerInvoicesBatchCustomer[];
@@ -136,6 +128,8 @@ interface ReconciliationBatchPrintOptions {
   sortLabel: string;
   generatedAt?: Date;
   includeCustomerDetails?: boolean;
+  /** The summary table of all customers; off for a single customer's own statement. */
+  includeOverview?: boolean;
 }
 
 const renderPaymentsBlock = (invoice: any) =>
@@ -517,82 +511,36 @@ const renderReconciliationOverviewSection = (customers: CustomerReconciliationBa
   `;
 };
 
-const getInvoiceGrossPaid = (invoice: any) => {
-  const stored = Number(invoice?.grossPaidAmount);
-  if (Number.isFinite(stored) && stored >= 0) return stored;
-  if (Array.isArray(invoice?.paymentEvents)) {
-    return invoice.paymentEvents.reduce((sum: number, payment: any) => addMoney(sum, Math.max(0, Number(payment?.amount || 0))), 0);
-  }
-  return Math.max(0, Number(invoice?.paidAmount || 0));
-};
-
-const getInvoiceBalancePaid = (invoice: any) => {
-  const stored = Number(invoice?.balancePaidAmount);
-  if (Number.isFinite(stored) && stored >= 0) return stored;
-  if (Array.isArray(invoice?.paymentEvents)) {
-    return invoice.paymentEvents.reduce((sum: number, payment: any) => {
-      const isReturnAdjustment =
-        Number(payment?.amount || 0) < 0 &&
-        !payment?.reversalOfId &&
-        (payment?.returnId != null || String(payment?.method || '').toLowerCase() === 'refund');
-      return isReturnAdjustment ? sum : addMoney(sum, payment?.amount || 0);
-    }, 0);
-  }
-  return Math.max(0, Number(invoice?.paidAmount || 0));
-};
-
 const renderCustomerReconciliationSection = (
   customer: CustomerReconciliationBatchCustomer,
 ) => {
-  const invoiceRows = [...customer.invoices]
-    .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
-    .map((invoice: any, entryIndex: number) => {
-      const invoiceTotal = Math.max(0, Number(invoice?.netAmount ?? invoice?.totalAmount ?? 0));
-      const paidAmount = Math.min(getInvoiceGrossPaid(invoice), invoiceTotal);
-      const returnedByEvents = Array.isArray(invoice?.returnEvents)
-        ? invoice.returnEvents.reduce((sum: number, itemReturn: any) => decimal(sum).plus(Math.max(0, Number(itemReturn?.totalValue || 0))).toNumber(), 0)
-        : 0;
-      const returnedAmount = Math.max(0, Math.max(Number(invoice?.returnedAmount || 0), returnedByEvents));
-      const invoiceBalance = Math.max(0, Number(invoice?.invoiceBalance ?? decimal(invoiceTotal).minus(decimal(getInvoiceBalancePaid(invoice))).toNumber()));
-
-      return `
+  const { rows, totals } = getStatementCustomerDetail(customer);
+  const invoiceRows = rows
+    .map(
+      (row, entryIndex) => `
         <tr>
           <td>${entryIndex + 1}</td>
-          <td>${escapeHtml(formatRuDate(invoice.createdAt))}</td>
-          <td>${escapeHtml(`Накладная №${invoice.id}`)}</td>
-          <td>${escapeHtml(invoice.warehouse?.name || '---')}</td>
-          <td>${escapeHtml(formatMoney(invoiceTotal))}</td>
-          <td>${escapeHtml(formatMoney(paidAmount))}</td>
-          <td>${escapeHtml(formatMoney(returnedAmount))}</td>
-          <td>${escapeHtml(formatMoney(invoiceBalance))}</td>
+          <td>${escapeHtml(formatRuDate(row.createdAt))}</td>
+          <td>${escapeHtml(row.document)}</td>
+          <td>${escapeHtml(row.warehouseName)}</td>
+          <td>${escapeHtml(formatMoney(row.amount))}</td>
+          <td>${escapeHtml(formatMoney(row.paid))}</td>
+          <td>${escapeHtml(formatMoney(row.returned))}</td>
+          <td>${escapeHtml(formatMoney(row.balance))}</td>
         </tr>
-      `;
-    })
+      `,
+    )
     .join('');
-
-  const invoiceTotals = customer.invoices.reduce(
-    (acc, invoice: any) => {
-      const invoiceTotal = Math.max(0, Number(invoice?.netAmount ?? invoice?.totalAmount ?? 0));
-      const paidAmount = Math.min(getInvoiceGrossPaid(invoice), invoiceTotal);
-      const returnedByEvents = Array.isArray(invoice?.returnEvents)
-        ? invoice.returnEvents.reduce((sum: number, itemReturn: any) => decimal(sum).plus(Math.max(0, Number(itemReturn?.totalValue || 0))).toNumber(), 0)
-        : 0;
-      const returnedAmount = Math.max(0, Math.max(Number(invoice?.returnedAmount || 0), returnedByEvents));
-      const invoiceBalance = Math.max(0, Number(invoice?.invoiceBalance ?? decimal(invoiceTotal).minus(decimal(getInvoiceBalancePaid(invoice))).toNumber()));
-      acc.total = decimal(acc.total).plus(decimal(invoiceTotal)).toNumber();
-      acc.paid = decimal(acc.paid).plus(decimal(paidAmount)).toNumber();
-      acc.returned = decimal(acc.returned).plus(decimal(returnedAmount)).toNumber();
-      acc.balance = decimal(acc.balance).plus(decimal(invoiceBalance)).toNumber();
-      return acc;
-    },
-    { total: 0, paid: 0, returned: 0, balance: 0 },
-  );
+  const showCurrentDebt =
+    customer.currentDebt !== undefined && Math.abs(Number(customer.currentDebt) - totals.balance) > STATEMENT_EPSILON;
 
   return `
     <section class="sheet customer-group-sheet reconciliation-sheet">
       <div class="header reconciliation-header">
         <h1 class="title">Акт сверки</h1>
         <div class="subtitle customer-title">${escapeHtml(customer.name)}${customer.phone ? ` | ${escapeHtml(customer.phone)}` : ''}</div>
+        ${customer.periodLabel ? `<div class="subtitle">Период: ${escapeHtml(customer.periodLabel)}</div>` : ''}
+        ${customer.scopeLabel ? `<div class="subtitle">Накладные: ${escapeHtml(customer.scopeLabel)}</div>` : ''}
       </div>
       <div class="parties reconciliation-parties">
         <div class="party-block customer-party">
@@ -602,13 +550,14 @@ const renderCustomerReconciliationSection = (
         </div>
         <div class="party-block">
           <p class="label">Итоги</p>
-          <p class="value">Купил всего: ${escapeHtml(formatMoney(customer.purchasedTotal))}</p>
-          <p class="subvalue">Оплатил: ${escapeHtml(formatMoney(customer.paidTotal))}</p>
+          <p class="value">Купил всего: ${escapeHtml(formatMoney(totals.amount))}</p>
+          <p class="subvalue">Оплатил: ${escapeHtml(formatMoney(totals.paid))}</p>
         </div>
         <div class="party-block party-meta">
           <p class="label">Осталось оплатить</p>
-          <p class="value">${escapeHtml(formatMoney(customer.debtTotal))}</p>
-          <p class="subvalue">Накладные: ${escapeHtml(String(customer.invoices.length))}</p>
+          <p class="value">${escapeHtml(formatMoney(totals.balance))}</p>
+          <p class="subvalue">Накладные: ${escapeHtml(String(rows.length))}</p>
+          ${showCurrentDebt ? `<p class="subvalue">Общий долг на сегодня: ${escapeHtml(formatMoney(customer.currentDebt))}</p>` : ''}
         </div>
       </div>
       <div class="section">
@@ -630,13 +579,14 @@ const renderCustomerReconciliationSection = (
             ${invoiceRows || '<tr><td colspan="8">Накладных нет</td></tr>'}
             <tr>
               <td colspan="4"><strong>Итого по клиенту</strong></td>
-              <td><strong>${escapeHtml(formatMoney(invoiceTotals.total || customer.purchasedTotal))}</strong></td>
-              <td><strong>${escapeHtml(formatMoney(invoiceTotals.paid || customer.paidTotal))}</strong></td>
-              <td><strong>${escapeHtml(formatMoney(invoiceTotals.returned))}</strong></td>
-              <td><strong>${escapeHtml(formatMoney(invoiceTotals.balance || customer.debtTotal))}</strong></td>
+              <td><strong>${escapeHtml(formatMoney(totals.amount))}</strong></td>
+              <td><strong>${escapeHtml(formatMoney(totals.paid))}</strong></td>
+              <td><strong>${escapeHtml(formatMoney(totals.returned))}</strong></td>
+              <td><strong>${escapeHtml(formatMoney(totals.balance))}</strong></td>
             </tr>
           </tbody>
         </table>
+        <p class="subvalue">Сумма накладной указана с учётом возвратов: Сумма − Оплачено = Остаток.</p>
       </div>
       <div class="signatures">
         <div class="signature-block">
@@ -708,10 +658,16 @@ export function printCustomerInvoicesBatch({
 export function printCustomerReconciliationBatch({
   customers,
   includeCustomerDetails = true,
+  includeOverview = true,
 }: ReconciliationBatchPrintOptions) {
   if (typeof window === 'undefined' || !Array.isArray(customers) || customers.length === 0) {
     return { ok: false as const, reason: 'invalid' as const };
   }
+
+  const sectionsHtml = [
+    ...(includeOverview ? [renderReconciliationOverviewSection(customers)] : []),
+    ...(includeCustomerDetails ? customers.map((customer) => renderCustomerReconciliationSection(customer)) : []),
+  ].join('');
 
   const { cleanup, iframe, iframeDocument, iframeWindow } = createHiddenPrintFrame();
 
@@ -719,11 +675,6 @@ export function printCustomerReconciliationBatch({
     cleanup();
     return { ok: false as const, reason: 'unavailable' as const };
   }
-
-  const sectionsHtml = [
-    renderReconciliationOverviewSection(customers),
-    ...(includeCustomerDetails ? customers.map((customer) => renderCustomerReconciliationSection(customer)) : []),
-  ].join('');
 
   iframeDocument.open();
   iframeDocument.write(buildDocumentHtml(sectionsHtml, '', '0', 'print-without-browser-header'));

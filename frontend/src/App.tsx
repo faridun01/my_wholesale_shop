@@ -20,6 +20,7 @@ const ProductsView = React.lazy(() => import('./views/ProductsView'));
 const SalesView = React.lazy(() => import('./views/SalesView'));
 const CustomerView = React.lazy(() => import('./views/CustomerView'));
 const CustomerDebtsView = React.lazy(() => import('./views/CustomerDebtsView'));
+const MyStatementView = React.lazy(() => import('./views/MyStatementView'));
 const SettingsView = React.lazy(() => import('./views/SettingsView'));
 const CatalogView = React.lazy(() => import('./views/CatalogView'));
 const ReportsView = React.lazy(() => import('./views/ReportsView'));
@@ -54,6 +55,12 @@ const AdminRoute = ({ children }: { children: React.ReactNode }) => {
 const StaffRoute = ({ children }: { children: React.ReactNode }) => {
   const user = getCurrentUser();
   return isCustomerUser(user) ? <Navigate to="/catalog" replace /> : <>{children}</>;
+};
+
+// The customer portal's own pages; staff have the full customer screens instead.
+const CustomerOnlyRoute = ({ children }: { children: React.ReactNode }) => {
+  const user = getCurrentUser();
+  return isCustomerUser(user) ? <>{children}</> : <Navigate to="/" replace />;
 };
 
 const RootRoute = () => {
@@ -223,6 +230,14 @@ export default function App() {
             }
           />
           <Route path="/catalog" element={<CatalogView />} />
+          <Route
+            path="/my-statement"
+            element={
+              <CustomerOnlyRoute>
+                <MyStatementView />
+              </CustomerOnlyRoute>
+            }
+          />
           <Route
             path="/sales"
             element={

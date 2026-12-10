@@ -31,9 +31,19 @@ import { m, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
 import { Card, Badge, PageHeader } from '../components/UI';
 import client from '../api/client';
-import { createCustomer, deleteCustomer, getCustomers, updateCustomer } from '../api/customers.api';
-import { formatCount, formatMoney, formatTransactionReason } from '../utils/format';
+import { createCustomer, deleteCustomer, getCustomerHistory, getCustomers, updateCustomer } from '../api/customers.api';
+import { formatCount, formatMoney, formatTransactionReason, toLocalDateKey } from '../utils/format';
 import { formatProductName } from '../utils/productName';
+import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
+import StatementExportDialog, { StatementExportTrigger } from '../components/common/StatementExportDialog';
+import { compareCustomersForSort, customerSortOptions, type CustomerSortMode, type DebtCustomer } from '../utils/customerDebt';
+import {
+  UNPAID_SCOPE_LABEL,
+  onlyUnpaidInvoices,
+  withLineTotals,
+  type StatementCustomer,
+  type StatementSourceInvoice,
+} from '../utils/customerStatement';
 import ConfirmationModal from '../components/common/ConfirmationModal';
 import PaginationControls from '../components/common/PaginationControls';
 import { canAcceptClientPayments, getCurrentUser, isAdminUser } from '../utils/userAccess';
@@ -112,7 +122,9 @@ function CustomerManagementView() {
   const [formData, setFormData] = useState(emptyForm);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [isPrintingReconciliation, setIsPrintingReconciliation] = useState(false);
+  const [reconciliationBusy, setReconciliationBusy] = useState<{ key: string; action: StatementAction } | null>(null);
+  const [isAllActDialogOpen, setIsAllActDialogOpen] = useState(false);
+  const [allActSort, setAllActSort] = useState<CustomerSortMode>('debt');
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
   const PAYMENT_EPSILON = CUSTOMER_PAYMENT_EPSILON;
 
@@ -328,8 +340,8 @@ function CustomerManagementView() {
     setStatementSearch('');
 
     try {
-      const res = await client.get(`/customers/${customer.id}/history`);
-      setStatementData(Array.isArray(res.data) ? res.data : []);
+      const history = await getCustomerHistory(customer.id);
+      setStatementData(Array.isArray(history) ? history : []);
       setIsStatementOpen(true);
     } catch {
       toast.error('Ошибка при загрузке истории клиента');
@@ -431,99 +443,133 @@ function CustomerManagementView() {
     }
   };
 
-  const buildReconciliationCustomer = (customer: Customer, invoices: StatementInvoice[]) => ({
-    id: customer.id,
-    name: customer.name || 'Без имени',
-    phone: customer.phone || undefined,
-    purchasedTotal: Number(customer.total_invoiced || 0),
-    paidTotal: Number(customer.total_paid || 0),
-    debtTotal: Math.max(0, Number(customer.balance || 0)),
-    statusLabel:
-      Number(customer.balance || 0) > PAYMENT_EPSILON
-        ? 'Есть долг'
-        : Number(customer.total_invoiced || 0) > PAYMENT_EPSILON
-          ? 'Оплачено'
-          : 'Нет операций',
-    invoices,
-  });
+  const buildReconciliationCustomer = (customer: Customer, invoices: StatementInvoice[]): StatementCustomer =>
+    withLineTotals({
+      id: customer.id,
+      name: customer.name || 'Без имени',
+      phone: customer.phone || undefined,
+      purchasedTotal: Number(customer.total_invoiced || 0),
+      paidTotal: Number(customer.total_paid || 0),
+      debtTotal: Math.max(0, Number(customer.balance || 0)),
+      statusLabel:
+        Number(customer.balance || 0) > PAYMENT_EPSILON
+          ? 'Есть долг'
+          : Number(customer.total_invoiced || 0) > PAYMENT_EPSILON
+            ? 'Оплачено'
+            : 'Нет операций',
+      invoices: invoices as unknown as StatementCustomer['invoices'],
+    });
 
   // A seller receives customer figures masked to zero, so a statement printed for them
   // would claim nothing was sold, paid or owed. Statements are an administrator's document.
-  const handlePrintCustomerReconciliation = async (customer: Customer, invoices?: StatementInvoice[]) => {
-    if (!isAdmin) return;
+  const handleCustomerReconciliation = async (action: StatementAction, customer: Customer, invoices?: StatementInvoice[]) => {
+    if (!isAdmin || reconciliationBusy) return;
+    setReconciliationBusy({ key: `customer:${customer.id}`, action });
     try {
-      const customerInvoices =
-        invoices ||
-        (await client.get(`/customers/${customer.id}/history`)).data;
-      const normalizedInvoices = Array.isArray(customerInvoices) ? customerInvoices : [];
+      const customerInvoices = invoices || ((await getCustomerHistory(customer.id)) as StatementInvoice[]);
+      // The detailed statement lists what is still owed: unpaid and partly paid invoices.
+      const unpaidInvoices = onlyUnpaidInvoices(
+        (Array.isArray(customerInvoices) ? customerInvoices : []) as unknown as StatementSourceInvoice[],
+      ) as unknown as StatementInvoice[];
 
-      if (normalizedInvoices.length === 0 && Number(customer.total_invoiced || 0) <= PAYMENT_EPSILON) {
-        toast.error('У клиента пока нет накладных для акта сверки');
+      if (unpaidInvoices.length === 0) {
+        toast.error('У клиента нет неоплаченных накладных');
+        return;
+      }
+
+      const statementCustomer = {
+        ...buildReconciliationCustomer(customer, unpaidInvoices),
+        scopeLabel: UNPAID_SCOPE_LABEL,
+      };
+      if (action === 'download') {
+        const { downloadReconciliationPdf } = await import('../utils/print/reconciliationPdf');
+        await downloadReconciliationPdf({ customers: [statementCustomer], includeOverview: false });
+        toast.success('Акт сверки скачан');
         return;
       }
 
       const { printCustomerReconciliationBatch } = await import('../utils/print/customerInvoicePrint');
       const result = printCustomerReconciliationBatch({
-        customers: [buildReconciliationCustomer(customer, normalizedInvoices)],
+        customers: [statementCustomer],
         filterLabel: `Детальный акт: ${customer.name || 'Клиент'}`,
         sortLabel: 'Один клиент',
+        includeOverview: false,
       });
-
-      if (!result.ok) {
-        toast.error('Не удалось подготовить акт сверки');
-      }
-    } catch {
-      toast.error('Не удалось подготовить акт сверки');
-    }
-  };
-
-  const handlePrintAllReconciliation = async () => {
-    if (!isAdmin) return;
-    if (customers.length === 0) {
-      toast.error('Список клиентов пуст');
-      return;
-    }
-
-    setIsPrintingReconciliation(true);
-
-    try {
-      const customersWithHistory = await Promise.all(
-        customers.map(async (customer) => {
-          const res = await client.get(`/customers/${customer.id}/history`);
-          const invoices = Array.isArray(res.data) ? res.data : [];
-          return buildReconciliationCustomer(customer, invoices);
-        }),
-      );
-
-      const printableCustomers = customersWithHistory.filter(
-        (customer) =>
-          customer.invoices.length > 0 ||
-          Number(customer.purchasedTotal || 0) > PAYMENT_EPSILON ||
-          Number(customer.debtTotal || 0) > PAYMENT_EPSILON,
-      );
-
-      if (printableCustomers.length === 0) {
-        toast.error('Нет клиентов с накладными для акта сверки');
-        return;
-      }
-
-      const { printCustomerReconciliationBatch } = await import('../utils/print/customerInvoicePrint');
-      const result = printCustomerReconciliationBatch({
-        customers: printableCustomers,
-        filterLabel: 'Все клиенты',
-        sortLabel: 'Без фильтра страницы',
-        includeCustomerDetails: false,
-      });
-
       if (!result.ok) {
         toast.error('Не удалось подготовить акт сверки');
       }
     } catch {
       toast.error('Не удалось подготовить акт сверки');
     } finally {
-      setIsPrintingReconciliation(false);
+      setReconciliationBusy(null);
     }
   };
+
+  const handleAllReconciliation = async (action: StatementAction) => {
+    if (!isAdmin || reconciliationBusy) return;
+    // The general statement is a debt-collection sheet: only customers who still owe.
+    // It is the summary table alone, built from the list's own totals (which come from
+    // the same server rule as every invoice line), so no per-customer requests are needed.
+    // In the order chosen in the dialog.
+    const debtors = [...debtorCustomers]
+      .sort((a, b) => compareCustomersForSort(a as unknown as DebtCustomer, b as unknown as DebtCustomer, allActSort))
+      .map((customer) => buildReconciliationCustomer(customer, []));
+    const sortLabel = customerSortOptions.find((option) => option.value === allActSort)?.label || '';
+
+    if (debtors.length === 0) {
+      toast.error('Нет должников для акта сверки');
+      return;
+    }
+
+    setReconciliationBusy({ key: 'all', action });
+    try {
+      if (action === 'download') {
+        const { downloadReconciliationPdf } = await import('../utils/print/reconciliationPdf');
+        await downloadReconciliationPdf({
+          customers: debtors,
+          includeCustomerDetails: false,
+          subtitle: `Должники · ${sortLabel}`,
+          fileName: `Акт_сверки_должники_${toLocalDateKey(new Date())}`,
+        });
+        toast.success('Акт сверки скачан');
+        setIsAllActDialogOpen(false);
+        return;
+      }
+
+      const { printCustomerReconciliationBatch } = await import('../utils/print/customerInvoicePrint');
+      const result = printCustomerReconciliationBatch({
+        customers: debtors,
+        filterLabel: 'Должники',
+        sortLabel,
+        includeCustomerDetails: false,
+      });
+      if (!result.ok) {
+        toast.error('Не удалось подготовить акт сверки');
+      } else {
+        setIsAllActDialogOpen(false);
+      }
+    } catch {
+      toast.error('Не удалось подготовить акт сверки');
+    } finally {
+      setReconciliationBusy(null);
+    }
+  };
+
+  const debtorCustomers = useMemo(
+    () => customers.filter((customer) => Number(customer.balance || 0) > PAYMENT_EPSILON),
+    [customers, PAYMENT_EPSILON],
+  );
+
+  const openAllActDialog = () => {
+    if (debtorCustomers.length === 0) {
+      toast.error('Нет должников для акта сверки');
+      return;
+    }
+    setIsAllActDialogOpen(true);
+  };
+
+  const reconciliationBusyFor = (key: string) =>
+    reconciliationBusy?.key === key ? reconciliationBusy.action : null;
 
   useEffect(() => {
     setCurrentPage(1);
@@ -558,15 +604,12 @@ function CustomerManagementView() {
           </div>
           <div className="flex items-center gap-3">
             {isAdmin && (
-              <button
-                type="button"
-                onClick={handlePrintAllReconciliation}
-                disabled={isPrintingReconciliation || customers.length === 0}
-                className="flex items-center gap-2 rounded-full border border-slate-200/70 bg-white px-5 py-2.5 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Printer size={15} />
-                <span>{isPrintingReconciliation ? 'Подготовка...' : 'Общий акт сверки'}</span>
-              </button>
+              <StatementExportTrigger
+                onClick={openAllActDialog}
+                isActive={isAllActDialogOpen}
+                disabled={customers.length === 0}
+                label="Акт должников"
+              />
             )}
             <button
               onClick={() => {
@@ -598,15 +641,13 @@ function CustomerManagementView() {
 
           <div className="flex items-center gap-1.5">
             {isAdmin && (
-              <button
-                type="button"
-                onClick={handlePrintAllReconciliation}
-                disabled={isPrintingReconciliation || customers.length === 0}
-                className="hidden md:flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
-                title="Общий акт сверки"
-              >
-                <Printer size={14} />
-              </button>
+              <StatementExportTrigger
+                compact
+                onClick={openAllActDialog}
+                isActive={isAllActDialogOpen}
+                disabled={customers.length === 0}
+                label="Акт"
+              />
             )}
             <button
               onClick={() => {
@@ -780,7 +821,7 @@ function CustomerManagementView() {
                 </div>
 
                 {/* Actions row */}
-                <div className={clsx('mt-2.5 grid grid-cols-1 gap-2', isAdmin && 'md:grid-cols-2')}>
+                <div className={clsx('mt-2.5 grid grid-cols-1 gap-2', isAdmin && 'grid-cols-2')}>
                   <button
                     type="button"
                     onClick={() => openStatement(customer)}
@@ -790,14 +831,15 @@ function CustomerManagementView() {
                     <span>Накладные</span>
                   </button>
                   {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => handlePrintCustomerReconciliation(customer)}
-                      className="hidden md:flex items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-slate-200/80 bg-white py-1.5 sm:py-2 px-3 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 active:scale-[0.99]"
-                    >
-                      <Printer size={13} />
-                      <span>Акт сверки</span>
-                    </button>
+                    <StatementActionButtons
+                      variant="compact"
+                      className="[&>button]:flex-1"
+                      busy={reconciliationBusyFor(`customer:${customer.id}`)}
+                      onPrint={() => handleCustomerReconciliation('print', customer)}
+                      onDownload={() => handleCustomerReconciliation('download', customer)}
+                      disabled={reconciliationBusy !== null && reconciliationBusy.key !== `customer:${customer.id}`}
+                      downloadLabel="Акт PDF"
+                    />
                   )}
                 </div>
               </div>
@@ -812,6 +854,27 @@ function CustomerManagementView() {
             pageSize={pageSize}
             onPageChange={setCurrentPage}
           />
+
+        {isAdmin && (
+          <StatementExportDialog
+            isOpen={isAllActDialogOpen}
+            onClose={() => setIsAllActDialogOpen(false)}
+            title="Акт сверки должников"
+            summary={
+              <>
+                В акт попадут <strong>{debtorCustomers.length}</strong> должников. Общий долг:{' '}
+                <strong>{formatMoney(debtorCustomers.reduce((sum, customer) => decimal(sum).plus(decimal(customer.balance || 0)).toNumber(), 0))}</strong>
+              </>
+            }
+            sortOptions={customerSortOptions}
+            sortValue={allActSort}
+            onSortChange={setAllActSort}
+            busy={reconciliationBusyFor('all')}
+            onPrint={() => handleAllReconciliation('print')}
+            onDownload={() => handleAllReconciliation('download')}
+            disabled={reconciliationBusy !== null && reconciliationBusy.key !== 'all'}
+          />
+        )}
 
         <ConfirmationModal
           isOpen={showDeleteConfirm}
@@ -1067,15 +1130,15 @@ function CustomerManagementView() {
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => handlePrintCustomerReconciliation(selectedCustomer, statementData)}
-                        className="hidden md:flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
-                        title="Печать акта сверки"
-                      >
-                        <Printer size={14} />
-                        <span>Акт сверки</span>
-                      </button>
+                      <StatementActionButtons
+                        variant="icon"
+                        busy={reconciliationBusyFor(`customer:${selectedCustomer.id}`)}
+                        onPrint={() => handleCustomerReconciliation('print', selectedCustomer, statementData)}
+                        onDownload={() => handleCustomerReconciliation('download', selectedCustomer, statementData)}
+                        disabled={statementData.length === 0}
+                        printLabel="Печать акта"
+                        downloadLabel="Акт PDF"
+                      />
                     )}
                     <button
                       type="button"

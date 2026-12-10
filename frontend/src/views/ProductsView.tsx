@@ -26,6 +26,7 @@ import { getDefaultWarehouseId } from '../utils/warehouse';
 import ProductsCatalogSection from '../components/products/ProductsCatalogSection';
 import ProductsModals from '../components/products/ProductsModals';
 import ProductsPageHeader from '../components/products/ProductsPageHeader';
+import PriceListExportModal, { type PriceListProductRow } from '../components/products/PriceListExportModal';
 import useProductPhotoUpload from '../components/products/useProductPhotoUpload';
 import useProductCrudActions from '../components/products/useProductCrudActions';
 import useProductMovementActions from '../components/products/useProductMovementActions';
@@ -98,6 +99,8 @@ export default function ProductsView() {
   const [selectedHistoryTransaction, setSelectedHistoryTransaction] = useState<any>(null);
   const [mergeTargetId, setMergeTargetId] = useState<string>('');
   const [isMergingDuplicates, setIsMergingDuplicates] = useState(false);
+  const [isExportingStockReport, setIsExportingStockReport] = useState(false);
+  const [isPriceListOpen, setIsPriceListOpen] = useState(false);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>(userWarehouseId ? String(userWarehouseId) : '');
   const [forceWarehouseLowStockView, setForceWarehouseLowStockView] = useState(false);
   const [transferData, setTransferData] = useState({
@@ -737,70 +740,77 @@ export default function ProductsView() {
     }
   };
 
+  const currentWarehouseName =
+    warehouses.find((warehouse) => String(warehouse.id) === selectedWarehouseId)?.name || 'Все склады';
+
   const exportStockReport = async () => {
+    if (isExportingStockReport) return;
     if (!filteredProducts.length) {
       toast.error('Нет товаров для выгрузки');
       return;
     }
 
-    const warehouseName = warehouses.find((warehouse) => String(warehouse.id) === selectedWarehouseId)?.name || 'Все склады';
-    const downloadedAt = new Date();
+    setIsExportingStockReport(true);
+    try {
+      const { downloadStockReportPdf } = await import('../utils/print/stockReportPdf');
 
-    const { downloadStockReportPdf } = await import('../utils/print/stockReportPdf');
+      await downloadStockReportPdf({
+        warehouseName: currentWarehouseName,
+        generatedAt: new Date(),
+        rows: filteredProducts.map((product, index) => {
+          const stockBreakdown = getStockBreakdown(product);
 
-    await downloadStockReportPdf({
-      warehouseName,
-      generatedAt: downloadedAt,
-      rows: filteredProducts.map((product, index) => {
-        const stockBreakdown = getStockBreakdown(product);
+          return {
+            index: index + 1,
+            name: formatProductName(product.name),
+            stock: String(stockBreakdown.primary || '')
+              .replace(/\n/g, ' + ')
+              .replace(/\s+/g, ' ')
+              .trim(),
+          };
+        }),
+      });
 
-        return {
-          index: index + 1,
-          name: formatProductName(product.name),
-          stock: String(stockBreakdown.primary || '')
-            .replace(/\n/g, ' + ')
-            .replace(/\s+/g, ' ')
-            .trim(),
-        };
-      }),
-    });
-
-    toast.success('Остатки товаров скачаны в PDF');
+      toast.success('Остатки товаров скачаны в PDF');
+    } catch {
+      toast.error('Не удалось сформировать PDF остатков');
+    } finally {
+      setIsExportingStockReport(false);
+    }
   };
 
-  const exportPriceList = async () => {
+  // Rows for the price list: built only while its chooser is open.
+  const priceListRows = React.useMemo<PriceListProductRow[]>(() => {
+    if (!isPriceListOpen) return [];
+    return filteredProducts.map((product) => {
+      const preferredPackaging = getPreferredPackaging(product);
+      const unitsPerPackage = Number(preferredPackaging?.unitsPerPackage || 1);
+      const sellingPrice = Number(product.sellingPrice || 0);
+      const packagePrice = preferredPackaging?.packageSellingPrice
+        ? Number(preferredPackaging.packageSellingPrice)
+        : decimal(sellingPrice).times(decimal(unitsPerPackage)).toNumber();
+
+      return {
+        id: Number(product.id),
+        name: formatProductName(product.name),
+        price: sellingPrice,
+        category:
+          product.category?.name ||
+          categories.find((category) => Number(category?.id) === Number(product.categoryId))?.name ||
+          'Без категории',
+        pricePerUnit: formatMoney(sellingPrice),
+        unitsPerPackage: unitsPerPackage > 1 ? `${unitsPerPackage} шт` : '—',
+        pricePerPackage: unitsPerPackage > 1 ? formatMoney(packagePrice) : '—',
+      };
+    });
+  }, [categories, filteredProducts, isPriceListOpen]);
+
+  const exportPriceList = () => {
     if (!filteredProducts.length) {
       toast.error('Нет товаров для выгрузки');
       return;
     }
-
-    const warehouseName = warehouses.find((warehouse) => String(warehouse.id) === selectedWarehouseId)?.name || 'Все склады';
-    const downloadedAt = new Date();
-
-    const { downloadPriceListPdf } = await import('../utils/print/priceListPdf');
-
-    await downloadPriceListPdf({
-      warehouseName,
-      generatedAt: downloadedAt,
-      rows: filteredProducts.map((product, index) => {
-        const preferredPackaging = getPreferredPackaging(product);
-        const unitsPerPackage = Number(preferredPackaging?.unitsPerPackage || 1);
-        const sellingPrice = Number(product.sellingPrice || 0);
-        const packagePrice = preferredPackaging?.packageSellingPrice
-          ? Number(preferredPackaging.packageSellingPrice)
-          : decimal(sellingPrice).times(decimal(unitsPerPackage)).toNumber();
-
-        return {
-          index: index + 1,
-          name: formatProductName(product.name),
-          pricePerUnit: formatMoney(sellingPrice),
-          unitsPerPackage: unitsPerPackage > 1 ? `${unitsPerPackage} шт` : '—',
-          pricePerPackage: unitsPerPackage > 1 ? formatMoney(packagePrice) : '—'
-        };
-      }),
-    });
-
-    toast.success('Прайс-лист скачан в PDF');
+    setIsPriceListOpen(true);
   };
 
   return (
@@ -812,6 +822,8 @@ export default function ProductsView() {
           filteredProductsCount={filteredProducts.length}
           onExportStockReport={exportStockReport}
           onExportPriceList={exportPriceList}
+          isExportingStockReport={isExportingStockReport}
+          isPriceListOpen={isPriceListOpen}
           onAddProduct={() => {
             if (!selectedWarehouseId) {
               toast.error('Пожалуйста, выберите склад перед добавлением товара');
@@ -950,6 +962,13 @@ export default function ProductsView() {
           onDeleteProduct={openDeleteProductConfirm}
           onAddProduct={() => { resetForm(); setShowAddModal(true); }}
           onPageChange={setCurrentPage}
+        />
+
+        <PriceListExportModal
+          isOpen={isPriceListOpen}
+          onClose={() => setIsPriceListOpen(false)}
+          warehouseName={currentWarehouseName}
+          rows={priceListRows}
         />
       </div>
     </div>
