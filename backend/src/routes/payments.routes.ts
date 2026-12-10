@@ -25,9 +25,11 @@ router.post('/', async (req: AuthRequest, res, next) => {
     if (!isAdmin && !req.user?.canAcceptPayments) return res.status(403).json({ error: NO_PAYMENT_PERMISSION_ERROR });
     const amount = normalizeMoney(req.body.amount, 'Amount', { allowZero: false });
     const key = operationKey(req.body.idempotency_key);
-    const invoiceId = req.body.invoice_id ? Number(req.body.invoice_id) : null;
-    if (!isAdmin && !invoiceId) throw financialError('Выберите накладную, в счёт которой принята оплата');
-    if (!invoiceId && !(Number.isSafeInteger(Number(req.body.customer_id)) && Number(req.body.customer_id) > 0)) throw financialError('Выберите клиента');
+    const invoiceId = Number(req.body.invoice_id);
+    // Every payment is against an invoice: a customer's debt, the debts page and the
+    // reconciliation act are all built from invoices, so a payment with no invoice would
+    // be stored but never reduce what the customer owes.
+    if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) throw financialError('Выберите накладную, в счёт которой принята оплата');
     const access = isAdmin ? null : await getAccessContext(req);
     // Staff simply take the money; it is cash they later hand to an administrator.
     const method = isAdmin ? String(req.body.method || 'cash') : 'cash';
@@ -37,21 +39,18 @@ router.post('/', async (req: AuthRequest, res, next) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
       const existing = await tx.payment.findUnique({ where: { idempotencyKey: key } });
       if (existing) { assertReplay(existing, hash); return existing; }
-      let invoice: any = null;
-      if (invoiceId) {
-        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId} FOR UPDATE`;
-        invoice = await tx.invoice.findUnique({ where: { id: invoiceId }, include: { payments: true } });
-        if (!invoice || invoice.cancelled) throw financialError('Invoice not found or cancelled');
-        if (access && !ensureWarehouseAccess(access, invoice.warehouseId)) throw Object.assign(new Error('Накладная другого склада'), { status: 403 });
-        const appliedPaid = balancePaidAmount(invoice.payments, invoice.paidAmount);
-        if (toCents(appliedPaid) < 0 || toCents(addMoney(appliedPaid, amount)) > toCents(invoice.netAmount)) throw financialError('Payment exceeds outstanding debt');
-      }
-      const payment = await tx.payment.create({ data: { customerId: invoice?.customerId ?? Number(req.body.customer_id), invoiceId, userId: req.user!.id, amount, method, idempotencyKey: key, requestHash: hash } });
-      if (invoice) {
-        const paidAmount = addMoney(invoice.paidAmount, amount);
-        const appliedPaid = addMoney(balancePaidAmount(invoice.payments, invoice.paidAmount), amount);
-        await tx.invoice.update({ where: { id: invoiceId }, data: { paidAmount, status: getInvoiceStatus(appliedPaid, Number(invoice.netAmount)) } });
-      }
+      await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId} FOR UPDATE`;
+      const invoice = await tx.invoice.findUnique({ where: { id: invoiceId }, include: { payments: true } });
+      if (!invoice || invoice.cancelled) throw financialError('Invoice not found or cancelled');
+      if (access && !ensureWarehouseAccess(access, invoice.warehouseId)) throw Object.assign(new Error('Накладная другого склада'), { status: 403 });
+      const appliedBefore = balancePaidAmount(invoice.payments, invoice.paidAmount);
+      if (toCents(appliedBefore) < 0 || toCents(addMoney(appliedBefore, amount)) > toCents(invoice.netAmount)) throw financialError('Payment exceeds outstanding debt');
+      // The payment, the invoice's paid amount and its status change together or not at all.
+      const payment = await tx.payment.create({ data: { customerId: invoice.customerId, invoiceId, userId: req.user!.id, amount, method, idempotencyKey: key, requestHash: hash } });
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data: { paidAmount: addMoney(invoice.paidAmount, amount), status: getInvoiceStatus(addMoney(appliedBefore, amount), Number(invoice.netAmount)) },
+      });
       await AuditService.record(tx, { userId: req.user!.id, action: 'PAYMENT_ACCEPTED', entity: 'Payment', entityId: payment.id, ipAddress: req.ip, details: { invoiceId, customerId: payment.customerId, amount, method } });
       return payment;
     });

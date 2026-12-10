@@ -1,6 +1,6 @@
 import client from './client';
 import { fetchAllPages } from './fetchAllPages';
-import { getCachedReference, invalidateReferenceCache } from './referenceCache';
+import { getCachedReference, invalidateReferenceCachePrefix } from './referenceCache';
 
 const CUSTOMERS_CACHE_KEY = 'customers';
 
@@ -17,19 +17,19 @@ export const getCustomers = async (options?: { force?: boolean; warehouseId?: nu
 
 export const createCustomer = async (data: any) => {
   const response = await client.post('/customers', data);
-  invalidateReferenceCache(CUSTOMERS_CACHE_KEY);
+  invalidateReferenceCachePrefix(CUSTOMERS_CACHE_KEY);
   return response.data;
 };
 
 export const updateCustomer = async (id: number, data: any) => {
   const response = await client.put(`/customers/${id}`, data);
-  invalidateReferenceCache(CUSTOMERS_CACHE_KEY);
+  invalidateReferenceCachePrefix(CUSTOMERS_CACHE_KEY);
   return response.data;
 };
 
 export const deleteCustomer = async (id: number) => {
   const response = await client.delete(`/customers/${id}`);
-  invalidateReferenceCache(CUSTOMERS_CACHE_KEY);
+  invalidateReferenceCachePrefix(CUSTOMERS_CACHE_KEY);
   return response.data;
 };
 

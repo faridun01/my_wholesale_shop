@@ -479,6 +479,51 @@ suite('full financial lifecycle through the real routes', () => {
     expect((await call('GET', '/invoices/999999999/history')).status).toBe(404);
   });
 
+  it('shows every payment at once in the history, the customer list and the customer portal (the act sources)', async () => {
+    const buyerId = (await db.customer.create({ data: { name: `Act ${crypto.randomUUID()}` } })).id;
+    const product = await newProduct(25);
+    expect((await restock(product, 10, 10)).status).toBe(200);
+    const sale = await call('POST', '/invoices', {
+      customerId: buyerId, warehouseId, items: [{ productId: product, quantity: 4, sellingPrice: '25', discount: 0 }], discount: 0, paidAmount: 0, idempotencyKey: key(),
+    });
+    expect(sale.status).toBe(201);
+    const invoiceId = sale.data.id;
+    const { getCustomerPortalStatement } = await import('./customer-statement.service.js');
+
+    // What every act is built from: the invoice history, the customer list, the portal.
+    const sources = async () => {
+      const history = (await call('GET', `/customers/${buyerId}/history`)).data as any[];
+      const list = (await call('GET', '/customers?limit=1000')).data as any[];
+      const portal = await getCustomerPortalStatement(buyerId);
+      const line = history.find((invoice) => invoice.id === invoiceId);
+      const listed = list.find((customer) => customer.id === buyerId);
+      return {
+        historyBalance: money(line.invoiceBalance),
+        historyPaid: money(line.balancePaidAmount),
+        status: line.status,
+        listBalance: money(listed.balance),
+        listPaid: money(listed.total_paid),
+        portalBalance: money(portal!.invoices.find((invoice: any) => invoice.id === invoiceId)!.invoiceBalance),
+      };
+    };
+
+    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100 });
+
+    const payment = await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 40, method: 'cash', idempotency_key: key() });
+    expect(payment.status).toBe(201);
+    expect(await sources()).toEqual({ historyBalance: 60, historyPaid: 40, status: 'partial', listBalance: 60, listPaid: 40, portalBalance: 60 });
+
+    expect((await call('DELETE', `/payments/${payment.data.id}`)).status).toBe(200);
+    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100 });
+
+    expect((await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 100, method: 'cash', idempotency_key: key() })).status).toBe(201);
+    expect(await sources()).toEqual({ historyBalance: 0, historyPaid: 100, status: 'paid', listBalance: 0, listPaid: 100, portalBalance: 0 });
+
+    // Paying past the debt is refused and changes nothing.
+    expect((await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 1, method: 'cash', idempotency_key: key() })).status).toBe(400);
+    expect((await sources()).historyPaid).toBe(100);
+  });
+
   it('counts old goods-return offsets as received money in staff totals', async () => {
     const { StaffStatsService } = await import('./staff-stats.service.js');
     const warehouse = (await db.warehouse.create({ data: { name: `Staff ${crypto.randomUUID()}` } })).id;

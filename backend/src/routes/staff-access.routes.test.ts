@@ -60,6 +60,23 @@ describe('payments: a seller records one only with the grant, and never cancels 
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('rejects a payment without an invoice, even from an administrator', async () => {
+    // A customer's debt and the reconciliation act are built from invoices: a payment with
+    // no invoice would be stored but never reduce what the customer owes.
+    const handler = getHandler(paymentsRouter, 'post', '/');
+    const res = createMockResponse();
+    const next = vi.fn();
+
+    await handler(
+      { user: { id: 1, username: 'admin', role: 'ADMIN' }, body: { customer_id: 5, amount: 100, idempotency_key: 'k-no-invoice' } },
+      res,
+      next,
+    );
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects a seller cancelling a payment', async () => {
     const handler = getHandler(paymentsRouter, 'delete', '/:id');
     const res = createMockResponse();

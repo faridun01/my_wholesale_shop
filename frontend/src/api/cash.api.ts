@@ -27,3 +27,7 @@ export const getHandovers = async (status?: 'pending' | 'confirmed' | 'returned'
 export const confirmHandover = async (id: number) => (await client.post(`/cash/handovers/${id}/confirm`)).data;
 
 export const getCashStaff = async () => (await client.get('/cash/staff')).data;
+
+/** Money administrators took themselves (with a sale or against an invoice), by payment day (YYYY-MM-DD, inclusive). */
+export const getDirectReceipts = async (period?: { from: string; to: string }) =>
+  (await client.get('/cash/receipts', { params: { ...period } })).data;

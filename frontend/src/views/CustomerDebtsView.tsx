@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { Badge, Card } from '../components/UI';
 import PaginationControls from '../components/common/PaginationControls';
 import { getCustomerHistory, getCustomers } from '../api/customers.api';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { formatCount, formatMoney, toLocalDateKey } from '../utils/format';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
@@ -148,9 +149,12 @@ export default function CustomerDebtsView() {
   const fetchCustomers = async () => {
     try {
       const data = await getCustomers({ force: true, warehouseId: selectedWarehouseId });
-      setCustomers(Array.isArray(data) ? data : []);
+      const list: DebtCustomer[] = Array.isArray(data) ? data : [];
+      setCustomers(list);
+      return list;
     } catch {
       toast.error('Ошибка при загрузке клиентов');
+      return null;
     }
   };
 
@@ -160,24 +164,25 @@ export default function CustomerDebtsView() {
     fetchCustomers();
   }, [selectedWarehouseId]);
 
-  useEffect(() => {
-    const handleWindowFocus = () => {
-      fetchCustomers();
-    };
-
-    window.addEventListener('focus', handleWindowFocus);
-    return () => window.removeEventListener('focus', handleWindowFocus);
-  }, [selectedWarehouseId]);
+  // After a payment, sale, edit or return — here, in another tab or by a colleague — the
+  // list is reloaded; the visible invoice lines follow through visibleHistoryKey.
+  useCustomerFinanceRefresh(() => {
+    fetchCustomers();
+  }, { liveCashEvents: isAdmin });
 
   const customersWithPurchases = useMemo(
     () => customers.filter((customer) => hasCustomerPurchases(customer)),
     [customers],
   );
 
-  const filteredCustomers = useMemo(() => {
+  // The page's search and status tab; also applied to a freshly loaded list for the act.
+  const applyViewFilters = (list: DebtCustomer[]) => {
     const normalizedSearch = searchTerm.trim().toLowerCase();
 
-    return customersWithPurchases.filter((customer) => {
+    return list.filter((customer) => {
+      if (!hasCustomerPurchases(customer)) {
+        return false;
+      }
       const matchesSearch =
         !normalizedSearch ||
         String(customer.name || '').toLowerCase().includes(normalizedSearch) ||
@@ -193,7 +198,13 @@ export default function CustomerDebtsView() {
 
       return customerMatchesPaymentFilter(customer, statusFilter);
     });
-  }, [customersWithPurchases, isAdmin, searchTerm, statusFilter]);
+  };
+
+  const filteredCustomers = useMemo(
+    () => applyViewFilters(customers),
+    // applyViewFilters reads exactly these
+    [customers, isAdmin, searchTerm, statusFilter],
+  );
 
   const filterCounts = useMemo(
     () => ({
@@ -362,11 +373,10 @@ export default function CustomerDebtsView() {
   // Sellers get these figures masked to zero; a statement made from them would be false.
   // On the "all" tab the statement lists debtors only; the paid/partial/unpaid tabs keep
   // exactly the customers they show.
+  const pickStatementCandidates = (list: DebtCustomer[]) =>
+    statusFilter === 'all' ? list.filter((customer) => getCustomerDebtTotal(customer) > PAYMENT_EPSILON) : list;
   const statementCandidates = useMemo(
-    () =>
-      statusFilter === 'all'
-        ? filteredCustomers.filter((customer) => getCustomerDebtTotal(customer) > PAYMENT_EPSILON)
-        : filteredCustomers,
+    () => pickStatementCandidates(filteredCustomers),
     [filteredCustomers, statusFilter],
   );
 
@@ -383,16 +393,21 @@ export default function CustomerDebtsView() {
   const handleStatement = async (action: StatementAction) => {
     if (!isAdmin || statementBusy) return;
 
-    // In the order chosen in the dialog.
-    const statementCustomers = [...statementCandidates].sort((a, b) => compareCustomersForSort(a, b, statementSort));
-
-    if (statementCustomers.length === 0) {
-      toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
-      return;
-    }
-
     setStatementBusy(action);
     try {
+      // Reloaded at the moment of the act so payments made a minute ago are in it, with the
+      // same search, tab and warehouse as the page; in the order chosen in the dialog.
+      const freshCustomers = await fetchCustomers();
+      if (!freshCustomers) return;
+      const statementCustomers = pickStatementCandidates(applyViewFilters(freshCustomers)).sort((a, b) =>
+        compareCustomersForSort(a, b, statementSort),
+      );
+
+      if (statementCustomers.length === 0) {
+        toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
+        return;
+      }
+
       const selectedFilter =
         statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label || 'Все';
       const selectedSort = sortOptions.find((option) => option.value === statementSort)?.label || 'Сортировка';

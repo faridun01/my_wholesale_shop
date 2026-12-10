@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { financialPayload } from '../utils/financial';
 import { clearAuthSession, getAuthToken } from '../utils/authStorage';
+import { isCustomerFinanceWrite, notifyCustomerFinancesChanged } from './customerFinanceEvents';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -29,7 +30,14 @@ client.interceptors.request.use(
 
 // Handle unauthorized responses
 client.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // A confirmed payment, sale, edit or return changes what customers owe: refresh every
+    // screen and cache that shows it (see customerFinanceEvents).
+    if (isCustomerFinanceWrite(response.config?.method, response.config?.url)) {
+      notifyCustomerFinancesChanged();
+    }
+    return response;
+  },
   (error) => {
     if (error.response && error.response.status === 401) {
       clearAuthSession();

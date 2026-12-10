@@ -11,6 +11,7 @@ import { parsePaginationQuery, setPaginationHeaders } from '../utils/pagination.
 import { getLineCost, getInvoiceLineRevenues } from './reports.helpers.js';
 import { buildInvoiceListSql, buildInvoiceListWhere, sanitizeInvoiceCreatePayload } from './invoices.helpers.js';
 import { PUBLIC_USER_SELECT } from '../utils/publicUser.js';
+import { publishCashEvent } from '../services/cash-events.js';
 import { addMoney, assertNoTaxPayload, balancePaidAmount, goodsReturnPaymentAdjustments, isGoodsReturnPaymentAdjustment } from '../utils/financial.js';
 
 const router = Router();
@@ -182,6 +183,10 @@ router.post('/', async (req: AuthRequest, res, next) => {
       userId,
       warehouseId,
     });
+    // Money taken with the sale: the cash pages update at once, as for a separate payment.
+    if (Number(invoice?.paidAmount || 0) > 0) {
+      publishCashEvent({ type: 'payment_accepted', userId, username: req.user?.username, amount: addMoney(invoice.paidAmount) });
+    }
     res.status(201).json(invoice);
   } catch (error) {
     if (error instanceof Error) {

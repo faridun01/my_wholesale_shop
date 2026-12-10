@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { AlertCircle, CalendarRange, ChevronDown, FileText, RefreshCw, Store } from 'lucide-react';
 import { Badge } from '../components/UI';
 import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getMyStatement, type PortalStatement, type PortalStatementInvoice, type PortalStatementItem } from '../api/portal.api';
 import {
   buildStatementRows,
@@ -117,6 +118,12 @@ export default function MyStatementView() {
   useEffect(() => {
     loadStatement();
   }, [loadStatement]);
+
+  // Coming back to the page (e.g. after paying) reloads it, so the debt shown and the PDF
+  // are always the database's current figures.
+  useCustomerFinanceRefresh(() => {
+    loadStatement();
+  });
 
   const invoicesById = useMemo(
     () => new Map((statement?.invoices || []).map((invoice) => [invoice.id, invoice] as const)),

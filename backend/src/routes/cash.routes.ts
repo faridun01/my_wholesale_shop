@@ -94,6 +94,18 @@ router.get('/handovers', adminOnly, async (req: AuthRequest, res, next) => {
   } catch (error) { next(error); }
 });
 
+// Money administrators took themselves (sales and invoice payments): in the main cash at once.
+router.get('/receipts', adminOnly, async (req: AuthRequest, res, next) => {
+  try {
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const to = req.query.to ? String(req.query.to) : undefined;
+    if ([from, to].some((day) => day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
+      return res.status(400).json({ error: 'Период задаётся датами ГГГГ-ММ-ДД' });
+    }
+    res.json(await CashService.directReceipts(from, to));
+  } catch (error) { next(error); }
+});
+
 router.post('/handovers/:id/confirm', adminOnly, async (req: AuthRequest, res, next) => {
   try {
     const id = idParam(req.params.id);

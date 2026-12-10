@@ -159,6 +159,36 @@ suite('staff cash: taken from clients, sent to an administrator, confirmed', () 
     expect([row.onHand, row.pendingAmount, row.confirmed]).toEqual([0, 0, 2500]);
   });
 
+  it('lists money an administrator took directly in «Приём денег»; staff money comes only through handovers', async () => {
+    const ali = await newSeller();
+    const [byAdmin, byCard, bySeller] = await Promise.all([newInvoice(300), newInvoice(150), newInvoice(200)]);
+    const cashPayment = (await pay(adminId, byAdmin.invoiceId, 300)).data;
+    const cardPayment = (await pay(adminId, byCard.invoiceId, 150, { method: 'card' })).data;
+    const sellerPayment = (await pay(ali, bySeller.invoiceId, 200)).data;
+
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const receipts = async () => (await call(adminId, 'GET', `/cash/receipts?from=${today}&to=${today}`)).data as any[];
+
+    let list = await receipts();
+    const cash = list.find((r) => r.paymentId === cashPayment.id);
+    const card = list.find((r) => r.paymentId === cardPayment.id);
+    expect([cash.amount, cash.method, cash.customer, cash.invoiceId, cash.user.id, cash.cancelled]).toEqual(['300', 'cash', byAdmin.customerName, byAdmin.invoiceId, adminId, false]);
+    expect([card.amount, card.method]).toEqual(['150', 'card']);
+    // The seller's cash is theirs until handed over: it is not in the main cash yet.
+    expect(list.some((r) => r.paymentId === sellerPayment.id)).toBe(false);
+
+    // Cancelled: still listed, marked, so the day's total no longer counts it.
+    expect((await call(adminId, 'DELETE', `/payments/${cashPayment.id}`)).status).toBe(200);
+    list = await receipts();
+    expect(list.find((r) => r.paymentId === cashPayment.id).cancelled).toBe(true);
+    expect(list.some((r) => r.amount === '-300')).toBe(false);
+
+    expect((await call(adminId, 'GET', '/cash/receipts?from=2020-01-01&to=2020-01-31')).data.some((r: any) => r.paymentId === cardPayment.id)).toBe(false);
+    expect((await call(adminId, 'GET', '/cash/receipts?from=yesterday')).status).toBe(400);
+    expect((await call(ali, 'GET', '/cash/receipts')).status).toBe(403);
+  });
+
   it('will not make a staff member an administrator, a customer or inactive while they hold cash', async () => {
     const ali = await newSeller();
     const invoice = await newInvoice(300);

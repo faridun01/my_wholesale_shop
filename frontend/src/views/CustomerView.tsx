@@ -32,6 +32,7 @@ import toast from 'react-hot-toast';
 import { Card, Badge, PageHeader } from '../components/UI';
 import client from '../api/client';
 import { createCustomer, deleteCustomer, getCustomerHistory, getCustomers, updateCustomer } from '../api/customers.api';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { formatCount, formatMoney, formatTransactionReason, toLocalDateKey } from '../utils/format';
 import { formatProductName } from '../utils/productName';
 import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
@@ -232,14 +233,19 @@ function CustomerManagementView() {
     fetchCustomers();
   }, [location.key]);
 
-  useEffect(() => {
-    const handleWindowFocus = () => {
+  // After a payment, sale, edit or return — here, in another tab or by a colleague — the
+  // list, an open customer's invoices and the acts are rebuilt from the server.
+  useCustomerFinanceRefresh(
+    () => {
       fetchCustomers();
-    };
-
-    window.addEventListener('focus', handleWindowFocus);
-    return () => window.removeEventListener('focus', handleWindowFocus);
-  }, []);
+      if (isStatementOpen && selectedCustomer) {
+        getCustomerHistory(selectedCustomer.id)
+          .then((history) => setStatementData(Array.isArray(history) ? history : []))
+          .catch(() => undefined);
+      }
+    },
+    { liveCashEvents: isAdmin },
+  );
 
   useEffect(() => {
     if (!isModalOpen && !isStatementOpen && !isInvoiceDetailsOpen && !showDeleteConfirm) {
@@ -266,12 +272,17 @@ function CustomerManagementView() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isInvoiceDetailsOpen, isModalOpen, isStatementOpen, showDeleteConfirm]);
 
+  // Always from the server: balances must reflect the latest payments, never a cached copy.
   const fetchCustomers = async () => {
     try {
-      const data = await getCustomers();
-      setCustomers(Array.isArray(data) ? data : []);
+      const data = await getCustomers({ force: true });
+      const list: Customer[] = Array.isArray(data) ? data : [];
+      setCustomers(list);
+      setSelectedCustomer((current) => (current ? list.find((customer) => customer.id === current.id) ?? current : current));
+      return list;
     } catch {
       toast.error('Ошибка при загрузке клиентов');
+      return null;
     }
   };
 
@@ -462,11 +473,13 @@ function CustomerManagementView() {
 
   // A seller receives customer figures masked to zero, so a statement printed for them
   // would claim nothing was sold, paid or owed. Statements are an administrator's document.
-  const handleCustomerReconciliation = async (action: StatementAction, customer: Customer, invoices?: StatementInvoice[]) => {
+  const handleCustomerReconciliation = async (action: StatementAction, customer: Customer) => {
     if (!isAdmin || reconciliationBusy) return;
     setReconciliationBusy({ key: `customer:${customer.id}`, action });
     try {
-      const customerInvoices = invoices || ((await getCustomerHistory(customer.id)) as StatementInvoice[]);
+      // Fetched at the moment of the act, never reused from the screen: a payment made a
+      // minute ago must already be in it.
+      const customerInvoices = (await getCustomerHistory(customer.id)) as StatementInvoice[];
       // The detailed statement lists what is still owed: unpaid and partly paid invoices.
       const unpaidInvoices = onlyUnpaidInvoices(
         (Array.isArray(customerInvoices) ? customerInvoices : []) as unknown as StatementSourceInvoice[],
@@ -510,19 +523,23 @@ function CustomerManagementView() {
     // The general statement is a debt-collection sheet: only customers who still owe.
     // It is the summary table alone, built from the list's own totals (which come from
     // the same server rule as every invoice line), so no per-customer requests are needed.
-    // In the order chosen in the dialog.
-    const debtors = [...debtorCustomers]
-      .sort((a, b) => compareCustomersForSort(a as unknown as DebtCustomer, b as unknown as DebtCustomer, allActSort))
-      .map((customer) => buildReconciliationCustomer(customer, []));
-    const sortLabel = customerSortOptions.find((option) => option.value === allActSort)?.label || '';
-
-    if (debtors.length === 0) {
-      toast.error('Нет должников для акта сверки');
-      return;
-    }
-
     setReconciliationBusy({ key: 'all', action });
     try {
+      // Reloaded at the moment of the act so the latest payments are in it.
+      const freshCustomers = await fetchCustomers();
+      if (!freshCustomers) return;
+      // In the order chosen in the dialog.
+      const debtors = freshCustomers
+        .filter((customer) => Number(customer.balance || 0) > PAYMENT_EPSILON)
+        .sort((a, b) => compareCustomersForSort(a as unknown as DebtCustomer, b as unknown as DebtCustomer, allActSort))
+        .map((customer) => buildReconciliationCustomer(customer, []));
+      const sortLabel = customerSortOptions.find((option) => option.value === allActSort)?.label || '';
+
+      if (debtors.length === 0) {
+        toast.error('Нет должников для акта сверки');
+        return;
+      }
+
       if (action === 'download') {
         const { downloadReconciliationPdf } = await import('../utils/print/reconciliationPdf');
         await downloadReconciliationPdf({
@@ -1133,8 +1150,8 @@ function CustomerManagementView() {
                       <StatementActionButtons
                         variant="icon"
                         busy={reconciliationBusyFor(`customer:${selectedCustomer.id}`)}
-                        onPrint={() => handleCustomerReconciliation('print', selectedCustomer, statementData)}
-                        onDownload={() => handleCustomerReconciliation('download', selectedCustomer, statementData)}
+                        onPrint={() => handleCustomerReconciliation('print', selectedCustomer)}
+                        onDownload={() => handleCustomerReconciliation('download', selectedCustomer)}
                         disabled={statementData.length === 0}
                         printLabel="Печать акта"
                         downloadLabel="Акт PDF"

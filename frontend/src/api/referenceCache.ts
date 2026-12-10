@@ -76,3 +76,8 @@ export async function getCachedReference<T>(
 export function invalidateReferenceCache(...keys: string[]) {
   keys.forEach((key) => cache.delete(key));
 }
+
+/** Drops every entry whose key starts with the prefix (e.g. all warehouse variants). */
+export function invalidateReferenceCachePrefix(prefix: string) {
+  [...cache.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => cache.delete(key));
+}

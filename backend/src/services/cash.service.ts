@@ -231,6 +231,50 @@ export class CashService {
     }
   }
 
+  /**
+   * Money an administrator received directly: it is in the main cash at once, so it never
+   * goes through a handover. Together with the confirmed handovers it is everything that
+   * came into the main cash. A payment that is in any handover (a former staff member's)
+   * is counted through that handover, never twice. Period: calendar days of the payment,
+   * server time zone, like the handovers and the reports.
+   */
+  static async directReceipts(from?: string, to?: string) {
+    const period = from || to ? buildCreatedAtRange({ start: from, end: to }) : null;
+    const payments = await prisma.payment.findMany({
+      where: {
+        user: { role: { equals: 'ADMIN', mode: 'insensitive' } },
+        amount: { gt: 0 },
+        reversalOfId: null,
+        cashHandoverItems: { none: {} },
+        ...(period ? { createdAt: period } : {}),
+      },
+      select: {
+        id: true,
+        amount: true,
+        method: true,
+        createdAt: true,
+        invoiceId: true,
+        customer: { select: { name: true } },
+        user: { select: { id: true, username: true } },
+        reversal: { select: { createdAt: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: period ? 2000 : 200,
+    });
+    return payments.map((payment) => ({
+      paymentId: payment.id,
+      at: payment.createdAt,
+      amount: payment.amount,
+      method: payment.method,
+      invoiceId: payment.invoiceId,
+      customer: payment.customer?.name ?? null,
+      user: payment.user,
+      // Cancelled later: shown, but not counted as received.
+      cancelled: Boolean(payment.reversal),
+      cancelledAt: payment.reversal?.createdAt ?? null,
+    }));
+  }
+
   static pendingCount() {
     return prisma.cashHandover.count({ where: { status: 'pending' } });
   }

@@ -3,7 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, RotateCcw } from 
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 import { ErrorState, Skeleton } from '../components/UI';
-import { confirmHandover, getCashStaff, getHandovers, returnCashHandover } from '../api/cash.api';
+import { confirmHandover, getCashStaff, getDirectReceipts, getHandovers, returnCashHandover } from '../api/cash.api';
 import { useCashEvents } from '../api/cashEvents';
 import { addMoney, toCents } from '../utils/financial';
 import { formatMoney } from '../utils/format';
@@ -138,6 +138,23 @@ function PeriodPicker({ period, onChange, dayTotals }: { period: Period; onChang
 const handoverMatches = (handover: any, query: string) =>
   matches(query, handover.user.username, handover.returnReason, ...handover.items.flatMap((item: any) => [item.customer, item.invoiceId, `№${item.invoiceId}`]));
 
+const METHOD_LABELS: Record<string, string> = { cash: 'Наличные', card: 'Карта', transfer: 'Перевод' };
+const methodLabel = (method: string) => METHOD_LABELS[method] || method;
+
+const receiptMatches = (receipt: any, query: string) =>
+  matches(query, receipt.user?.username, receipt.customer, receipt.invoiceId, `№${receipt.invoiceId}`, methodLabel(receipt.method));
+const receiptDay = (receipt: any) => dayKey(new Date(receipt.at));
+/** Received and not cancelled since. */
+const counts = (receipt: any) => !receipt.cancelled;
+
+/**
+ * One line of "Приём денег": a staff handover the administrator confirmed, or a payment
+ * the administrator took directly (already in the main cash).
+ */
+type IncomeEntry =
+  | { kind: 'handover'; key: string; at: string; amount: unknown; user: { username: string }; handover: any }
+  | { kind: 'receipt'; key: string; at: string; amount: unknown; user: { username: string }; receipt: any };
+
 /** Asks why the money goes back to the staff member, then returns it. */
 function ReturnForm({ handover, onDone, onCancel }: { handover: any; onDone: () => void; onCancel: () => void }) {
   const [reason, setReason] = useState('');
@@ -220,6 +237,7 @@ export default function CashControlView() {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [returningId, setReturningId] = useState<number | null>(null);
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
+  const [openReceiptId, setOpenReceiptId] = useState<number | null>(null);
   const [pendingSearch, setPendingSearch] = useState('');
   const [pendingSort, setPendingSort] = useState('old');
   const [historyTab, setHistoryTab] = useState<'confirmed' | 'returned'>('confirmed');
@@ -229,6 +247,8 @@ export default function CashControlView() {
   // Today's receipts open by default; any month can be looked up afterwards.
   const [period, setPeriod] = useState<Period>(todayPeriod);
   const [confirmedToday, setConfirmedToday] = useState<any[]>([]);
+  const [receipts, setReceipts] = useState<any[]>([]);
+  const [receiptsToday, setReceiptsToday] = useState<any[]>([]);
 
   // The whole month is loaded at once: picking a day is instant and the day strip shows
   // which days had receipts. Only a change of month reloads.
@@ -240,12 +260,15 @@ export default function CashControlView() {
       const today = dayKey(new Date());
       const isCurrentMonth = period.month === monthKey(new Date());
       // Waiting handovers are loaded on their own so none is ever cut off by the history period.
-      const [waiting, confirmed, returned, balances, todayList] = await Promise.all([
+      const [waiting, confirmed, returned, balances, todayList, direct, directToday] = await Promise.all([
         getHandovers('pending'),
         getHandovers('confirmed', range),
         getHandovers('returned', range),
         getCashStaff(),
         isCurrentMonth ? null : getHandovers('confirmed', { from: today, to: today }),
+        // What administrators took themselves: in the main cash without any handover.
+        getDirectReceipts(range),
+        isCurrentMonth ? null : getDirectReceipts({ from: today, to: today }),
       ]);
       // Live notices can start several loads at once; an older answer must not overwrite a newer one.
       if (request !== latestRequest.current) return;
@@ -253,6 +276,8 @@ export default function CashControlView() {
       setPending(waiting);
       setHistory([...confirmed, ...returned]);
       setConfirmedToday(todayList ?? confirmed.filter((h: any) => handoverDay(h) === today));
+      setReceipts(direct);
+      setReceiptsToday(directToday ?? direct.filter((r: any) => receiptDay(r) === today));
       setStaff(balances);
     } catch {
       if (request === latestRequest.current) setFailed(true);
@@ -302,7 +327,13 @@ export default function CashControlView() {
     const day = dayKey(new Date(y, m - 1, period.day));
     return history.filter((h) => handoverDay(h) === day);
   }, [history, period]);
-  // Cents received on each day of the month, for the marks in the day strip.
+  const receiptsInPeriod = useMemo(() => {
+    if (period.day === null) return receipts;
+    const [y, m] = monthParts(period.month);
+    const day = dayKey(new Date(y, m - 1, period.day));
+    return receipts.filter((r) => receiptDay(r) === day);
+  }, [receipts, period]);
+  // Cents received on each day of the month (handovers and direct receipts), for the day strip.
   const dayTotals = useMemo(() => {
     const totals = new Map<number, number>();
     for (const h of history) {
@@ -310,23 +341,51 @@ export default function CashControlView() {
       const day = new Date(h.confirmedAt).getDate();
       totals.set(day, (totals.get(day) || 0) + toCents(h.amount));
     }
+    for (const r of receipts) {
+      if (!counts(r)) continue;
+      const day = new Date(r.at).getDate();
+      totals.set(day, (totals.get(day) || 0) + toCents(r.amount));
+    }
     return totals;
-  }, [history]);
-  const historyStaffNames = useMemo(() => [...new Set(inPeriod.map((h) => h.user.username))].sort((a, b) => a.localeCompare(b, 'ru')), [inPeriod]);
-  const visibleHistory = useMemo(() => {
-    const dateKey = historyTab === 'confirmed' ? 'confirmedAt' : 'returnedAt';
-    return sortHandovers(
-      inPeriod.filter((h) => h.status === historyTab && (!historyStaff || h.user.username === historyStaff) && handoverMatches(h, historySearch)),
-      historySort,
-      dateKey,
-    ).slice(0, 100);
-  }, [inPeriod, historyTab, historyStaff, historySearch, historySort]);
+  }, [history, receipts]);
+  const historyStaffNames = useMemo(
+    () => [...new Set([...inPeriod.map((h) => h.user.username), ...receiptsInPeriod.map((r) => r.user?.username).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'ru')),
+    [inPeriod, receiptsInPeriod],
+  );
+  // "Принято": confirmed handovers and direct receipts in one list; "Возвращённые": handovers given back.
+  const visibleHistory = useMemo<IncomeEntry[]>(() => {
+    if (historyTab === 'returned') {
+      return sortHandovers(
+        inPeriod.filter((h) => h.status === 'returned' && (!historyStaff || h.user.username === historyStaff) && handoverMatches(h, historySearch)),
+        historySort,
+        'returnedAt',
+      )
+        .slice(0, 100)
+        .map((h) => ({ kind: 'handover', key: `h${h.id}`, at: h.returnedAt, amount: h.amount, user: h.user, handover: h }));
+    }
+    const entries: IncomeEntry[] = [
+      ...inPeriod
+        .filter((h) => h.status === 'confirmed' && (!historyStaff || h.user.username === historyStaff) && handoverMatches(h, historySearch))
+        .map((h): IncomeEntry => ({ kind: 'handover', key: `h${h.id}`, at: h.confirmedAt, amount: h.amount, user: h.user, handover: h })),
+      ...receiptsInPeriod
+        .filter((r) => (!historyStaff || r.user?.username === historyStaff) && receiptMatches(r, historySearch))
+        .map((r): IncomeEntry => ({ kind: 'receipt', key: `p${r.paymentId}`, at: r.at, amount: r.amount, user: r.user ?? { username: 'администратор' }, receipt: r })),
+    ];
+    return sortHandovers(entries, historySort, 'at').slice(0, 200);
+  }, [inPeriod, receiptsInPeriod, historyTab, historyStaff, historySearch, historySort]);
   const withCash = [...staff].filter((row) => toCents(row.onHand) > 0).sort((a, b) => toCents(b.onHand) - toCents(a.onHand));
   const pendingTotal = addMoney(...(pending || []).map((h) => h.amount));
   const onHandTotal = addMoney(...withCash.map((row) => row.onHand));
-  const todayTotal = addMoney(...confirmedToday.map((h) => h.amount));
+  const countedToday = receiptsToday.filter(counts);
+  const todayTotal = addMoney(...confirmedToday.map((h) => h.amount), ...countedToday.map((r) => r.amount));
   const periodConfirmed = inPeriod.filter((h) => h.status === 'confirmed');
-  const periodTotal = addMoney(...periodConfirmed.map((h) => h.amount));
+  const periodReceipts = receiptsInPeriod.filter(counts);
+  const periodTotal = addMoney(...periodConfirmed.map((h) => h.amount), ...periodReceipts.map((r) => r.amount));
+  const incomeSummary = (handovers: number, direct: number) =>
+    [
+      handovers ? `${handovers} ${plural(handovers, ['передача', 'передачи', 'передач'])} от сотрудников` : '',
+      direct ? `${direct} ${plural(direct, ['оплата принята', 'оплаты приняты', 'оплат принято'])} администратором` : '',
+    ].filter(Boolean).join(' · ');
 
   // Shown only while someone actually holds cash.
   const staffOnHand = withCash.length > 0 && (
@@ -378,7 +437,7 @@ export default function CashControlView() {
                 <CashHero
                   label="Принято сегодня"
                   value={todayTotal}
-                  hint={confirmedToday.length ? `${confirmedToday.length} ${plural(confirmedToday.length, ['передача', 'передачи', 'передач'])} подтверждено` : 'Сегодня приёмов ещё не было'}
+                  hint={incomeSummary(confirmedToday.length, countedToday.length) || 'Сегодня приёмов ещё не было'}
                   stats={[{ label: 'У сотрудников на руках', value: formatMoney(onHandTotal) }]}
                 />
               )}
@@ -437,18 +496,18 @@ export default function CashControlView() {
                     <div className="min-w-0">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Принято {periodLabel(period)}</p>
                       <p className="text-[11px] text-slate-600">
-                        {periodConfirmed.length ? `${periodConfirmed.length} ${plural(periodConfirmed.length, ['передача', 'передачи', 'передач'])}` : 'Приёмов не было'}
+                        {incomeSummary(periodConfirmed.length, periodReceipts.length) || 'Приёмов не было'}
                       </p>
                     </div>
                     <span className="shrink-0 font-mono text-lg font-black tabular-nums text-emerald-800">{formatMoney(periodTotal)}</span>
                   </div>
                   {/* An empty period says so in the summary above; filters for nothing would be noise. */}
-                  {inPeriod.length > 0 && (<>
+                  {(inPeriod.length > 0 || receiptsInPeriod.length > 0) && (<>
                   <FilterChips<'confirmed' | 'returned'>
                     value={historyTab}
                     onChange={setHistoryTab}
                     options={[
-                      { value: 'confirmed', label: 'Подтверждённые', count: periodConfirmed.length },
+                      { value: 'confirmed', label: 'Принято', count: periodConfirmed.length + receiptsInPeriod.length },
                       { value: 'returned', label: 'Возвращённые', count: inPeriod.length - periodConfirmed.length },
                     ]}
                   />
@@ -466,10 +525,58 @@ export default function CashControlView() {
                     </p>
                   ) : (
                     <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xs">
-                      {visibleHistory.map((handover) => {
+                      {visibleHistory.map((entry) => {
+                        if (entry.kind === 'receipt') {
+                          const receipt = entry.receipt;
+                          const isOpen = openReceiptId === receipt.paymentId;
+                          return (
+                            <li key={entry.key}>
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                onClick={() => setOpenReceiptId(isOpen ? null : receipt.paymentId)}
+                                className="flex min-h-15 w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-slate-50"
+                              >
+                                <Avatar name={entry.user.username} />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="truncate text-sm font-semibold text-slate-900">{entry.user.username}</span>
+                                    <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-px text-[10px] font-semibold text-emerald-700">в кассе сразу</span>
+                                  </span>
+                                  <span className="block truncate text-[11px] text-slate-500">
+                                    {formatDateTime(receipt.at)} · {receipt.customer || 'Клиент'}{receipt.invoiceId ? ` · накл. №${receipt.invoiceId}` : ''} · {methodLabel(receipt.method)}
+                                  </span>
+                                </span>
+                                <span className={clsx('shrink-0 font-mono text-sm font-black tabular-nums', receipt.cancelled ? 'text-slate-400 line-through' : 'text-emerald-700')}>{formatMoney(receipt.amount)}</span>
+                                <ChevronDown size={16} className={clsx('shrink-0 text-slate-400 transition-transform', isOpen && 'rotate-180')} aria-hidden="true" />
+                              </button>
+                              {isOpen && (
+                                <div className="px-3.5 pb-3.5">
+                                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[11px]">
+                                    <dt className="text-slate-500">Принял</dt>
+                                    <dd className="text-slate-800">{entry.user.username} (администратор), {formatDateTime(receipt.at)}</dd>
+                                    <dt className="text-slate-500">Клиент</dt>
+                                    <dd className="text-slate-800">{receipt.customer || '—'}</dd>
+                                    <dt className="text-slate-500">Накладная</dt>
+                                    <dd className="text-slate-800">{receipt.invoiceId ? `№${receipt.invoiceId}` : '—'}</dd>
+                                    <dt className="text-slate-500">Способ</dt>
+                                    <dd className="text-slate-800">{methodLabel(receipt.method)}</dd>
+                                    {receipt.cancelled && (
+                                      <>
+                                        <dt className="text-slate-500">Статус</dt>
+                                        <dd className="text-rose-700">Оплата отменена {formatDateTime(receipt.cancelledAt)}, в сумму не входит</dd>
+                                      </>
+                                    )}
+                                  </dl>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        }
+                        const handover = entry.handover;
                         const isOpen = openHistoryId === handover.id;
                         return (
-                          <li key={handover.id}>
+                          <li key={entry.key}>
                             {/* The whole row opens the details; actions live inside, out of the way of scrolling. */}
                             <button
                               type="button"
