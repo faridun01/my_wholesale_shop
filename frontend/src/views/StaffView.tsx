@@ -226,6 +226,13 @@ export default function StaffView() {
                       </p>
                     </div>
                   </div>
+                  {/* Money taken from clients in the period, on any invoice (what the cash control counts). */}
+                  <p className="mt-2 flex items-center justify-between rounded-lg bg-emerald-50/60 px-2.5 py-1.5 text-[11px] text-slate-600">
+                    <span>Принял денег</span>
+                    <span className={clsx('font-mono font-black tabular-nums', decimal(row.receivedAmount || 0).gt(0) ? 'text-emerald-700' : 'text-slate-300')}>
+                      {formatMoney(row.receivedAmount || 0)}
+                    </span>
+                  </p>
                   <div className="mt-2">
                     <CollectionBar rate={row.collectionRate} hasSales={decimal(row.soldAmount).gt(0)} />
                   </div>
@@ -243,6 +250,7 @@ export default function StaffView() {
                     <th className="px-3.5 py-2.5 text-right">Продано</th>
                     <th className="px-3.5 py-2.5 text-right">Оплачено</th>
                     <th className="px-3.5 py-2.5 text-right">Долг</th>
+                    <th className="px-3.5 py-2.5 text-right" title="Деньги, принятые от клиентов за период по любым накладным">Принял</th>
                     <th className="w-44 px-3.5 py-2.5">Собрано</th>
                     <th className="w-8 px-2 py-2.5" />
                   </tr>
@@ -272,6 +280,9 @@ export default function StaffView() {
                       <td className={clsx('px-3.5 py-2.5 text-right font-mono tabular-nums', decimal(row.debtAmount).gt(0) ? 'font-bold text-rose-600' : 'text-slate-300')}>
                         {formatMoney(row.debtAmount)}
                       </td>
+                      <td className={clsx('px-3.5 py-2.5 text-right font-mono tabular-nums', decimal(row.receivedAmount || 0).gt(0) ? 'font-bold text-emerald-700' : 'text-slate-300')}>
+                        {formatMoney(row.receivedAmount || 0)}
+                      </td>
                       <td className="px-3.5 py-2.5">
                         <CollectionBar rate={row.collectionRate} hasSales={decimal(row.soldAmount).gt(0)} />
                       </td>
@@ -289,6 +300,7 @@ export default function StaffView() {
         {data && data.totals.invoicesCount > 0 && (
           <p className="px-1 text-[11px] text-slate-400">
             Всего собрано {formatPercentValue(data.totals.collectionRate)} от продаж. Отменённые накладные не учитываются.
+            {' '}«Оплачено» — оплаты по накладным, которые продал сотрудник; «Принял» — деньги, которые он сам принял от клиентов за период по любым накладным.
           </p>
         )}
       </div>

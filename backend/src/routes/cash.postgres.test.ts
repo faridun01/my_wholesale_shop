@@ -4,7 +4,7 @@ import express from 'express';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import jwt from 'jsonwebtoken';
-import { financialJsonReplacer } from '../utils/financial.js';
+import { addMoney, financialJsonReplacer } from '../utils/financial.js';
 
 // Never uses DATABASE_URL: runs only against the isolated *_financial_test database
 // provisioned by scripts/test-financial-postgres.mjs.
@@ -58,6 +58,7 @@ suite('staff cash: taken from clients, sent to an administrator, confirmed', () 
     });
     app.use('/payments', (await import('./payments.routes.js')).default);
     app.use('/cash', (await import('./cash.routes.js')).default);
+    app.use('/staff', (await import('./staff.routes.js')).default);
     app.use('/customers', (await import('./customers.routes.js')).default);
     app.use('/invoices', (await import('./invoices.routes.js')).default);
     app.use('/auth', (await import('./auth.routes.js')).default);
@@ -187,6 +188,60 @@ suite('staff cash: taken from clients, sent to an administrator, confirmed', () 
     expect((await call(adminId, 'GET', '/cash/receipts?from=2020-01-01&to=2020-01-31')).data.some((r: any) => r.paymentId === cardPayment.id)).toBe(false);
     expect((await call(adminId, 'GET', '/cash/receipts?from=yesterday')).status).toBe(400);
     expect((await call(ali, 'GET', '/cash/receipts')).status).toBe(403);
+  });
+
+  it('shows in the staff card the money each one took today, on any invoice, and where it is now', async () => {
+    const ali = await newSeller();
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    // An invoice sold a week ago, paid today by the administrator: not a sale of today, but money of today.
+    const old = await newInvoice(400);
+    await db.invoice.update({ where: { id: old.invoiceId }, data: { createdAt: new Date(Date.now() - 7 * 86400000) } });
+    const [forSeller, cancelledOne] = await Promise.all([newInvoice(250), newInvoice(90)]);
+    const adminPayment = (await pay(adminId, old.invoiceId, 150, { method: 'card' })).data;
+    const sellerPayment = (await pay(ali, forSeller.invoiceId, 250)).data;
+    const toCancel = (await pay(ali, cancelledOne.invoiceId, 90)).data;
+    expect((await call(adminId, 'DELETE', `/payments/${toCancel.id}`)).status).toBe(200);
+
+    const card = async (who: number) => (await call(adminId, 'GET', `/staff/${who}/receipts?start=${today}&end=${today}`)).data;
+    const line = (receipts: any, paymentId: number) => receipts.payments.find((p: any) => p.paymentId === paymentId);
+
+    const adminCard = await card(adminId);
+    expect(line(adminCard, adminPayment.id)).toMatchObject({ amount: '150', method: 'card', destination: 'main_cash', invoiceId: old.invoiceId, cancelled: false });
+    expect(Number(adminCard.byMethod.find((m: any) => m.method === 'card').amount)).toBeGreaterThanOrEqual(150);
+    expect(adminCard.cash).toBeNull();
+    // The admin's own sales of today are not that invoice: the money is still listed.
+    const adminSummary = (await call(adminId, 'GET', `/staff/${adminId}/summary?start=${today}&end=${today}`)).data;
+    expect(adminSummary.invoicesCount).toBeGreaterThanOrEqual(0);
+
+    let aliCard = await card(ali);
+    expect([aliCard.receivedAmount, aliCard.receivedCount, aliCard.cancelledAmount, aliCard.cancelledCount]).toEqual([250, 1, 90, 1]);
+    expect(line(aliCard, sellerPayment.id).destination).toBe('on_hand');
+    expect(line(aliCard, toCancel.id)).toMatchObject({ destination: 'cancelled', cancelled: true });
+    expect(aliCard.cash.onHand).toBe(250);
+    // The invoices here were sold by the administrator: Ali took money on a colleague's invoices,
+    // and the administrator's «Оплачено» includes money he did not take himself.
+    expect([aliCard.breakdown.onOwnInvoices, aliCard.breakdown.onOthersInvoices]).toEqual([0, 250]);
+    expect(line(aliCard, sellerPayment.id).soldBy).toBeTruthy();
+    const adminNow = await card(adminId);
+    expect(adminNow.breakdown.takenByOthersOnOwnInvoices).toBeGreaterThanOrEqual(250);
+    expect(addMoney(adminNow.breakdown.onOwnInvoices, adminNow.breakdown.onOthersInvoices)).toBe(adminNow.receivedAmount);
+
+    const sent = await call(ali, 'POST', '/cash/handovers', { paymentIds: [sellerPayment.id], idempotencyKey: key() });
+    expect(sent.status).toBe(201);
+    aliCard = await card(ali);
+    expect([line(aliCard, sellerPayment.id).destination, aliCard.cash.onHand, aliCard.cash.pendingAmount]).toEqual(['pending', 0, 250]);
+    expect((await call(adminId, 'POST', `/cash/handovers/${sent.data.id}/confirm`)).status).toBe(200);
+    aliCard = await card(ali);
+    expect([line(aliCard, sellerPayment.id).destination, aliCard.receivedAmount]).toEqual(['confirmed', 250]);
+
+    // The staff list shows the same figure, and the period limits it.
+    const stats = (await call(adminId, 'GET', `/staff/stats?start=${today}&end=${today}`)).data;
+    expect(stats.staff.find((row: any) => row.id === ali).receivedAmount).toBe(250);
+    expect((await call(adminId, 'GET', `/staff/${ali}/receipts?start=2020-01-01&end=2020-01-31`)).data.receivedAmount).toBe(0);
+    // A seller sees only their own.
+    expect((await call(ali, 'GET', `/staff/${adminId}/receipts`)).status).toBe(403);
+    expect((await call(ali, 'GET', `/staff/${ali}/receipts?start=${today}&end=${today}`)).data.receivedAmount).toBe(250);
   });
 
   it('will not make a staff member an administrator, a customer or inactive while they hold cash', async () => {

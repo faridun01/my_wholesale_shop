@@ -4,6 +4,7 @@ import prisma from '../db/prisma.js';
 import { roundMoney } from '../utils/money.js';
 import { buildCreatedAtRange, getLineCost, getInvoiceLineRevenues } from '../routes/reports.helpers.js';
 import { INVOICE_PAYMENT_STATUSES, type InvoicePaymentStatus } from '../routes/invoices.helpers.js';
+import { CashService } from './cash.service.js';
 
 const PAYMENT_EPSILON = 0;
 
@@ -160,6 +161,33 @@ const groupInvoicesByStatus = async (client: DbClient, where: Record<string, unk
 
 const isCustomerRole = (role: unknown) => String(role || '').toUpperCase() === 'CUSTOMER';
 
+// ---- Money a staff member received (by the day of the payment) ----
+// The same receipts the cash control counts: a payment taken from a client, not a reversal
+// entry. One cancelled later is listed but not counted.
+
+const buildReceiptsWhere = (period: StaffStatsPeriod, userId?: number) => ({
+  amount: { gt: 0 },
+  reversalOfId: null,
+  ...(userId ? { userId } : {}),
+  ...(period.start || period.end ? { createdAt: buildCreatedAtRange({ start: period.start, end: period.end }) } : {}),
+  ...(period.warehouseId ? { invoice: { warehouseId: period.warehouseId } } : {}),
+});
+
+/** Received and not cancelled since, per staff member. */
+const receivedByUser = async (client: DbClient, period: StaffStatsPeriod) => {
+  const rows = await (client.payment.groupBy as any)({
+    by: ['userId'],
+    where: { ...buildReceiptsWhere(period), reversal: { is: null } },
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+  return new Map<number, { amount: number; count: number }>(
+    (rows as any[]).map((row) => [Number(row.userId), { amount: addMoney(row._sum?.amount ?? 0), count: Number(row._count?._all || 0) }]),
+  );
+};
+
+export type StaffReceiptDestination = 'main_cash' | 'on_hand' | 'pending' | 'confirmed' | 'cancelled';
+
 export class StaffStatsService {
   /** All staff with their sales metrics for the period, best sellers first. */
   static async getStaffStatsList(period: StaffStatsPeriod, client: DbClient = prisma) {
@@ -175,23 +203,33 @@ export class StaffStatsService {
     // Every active staff account is listed (even with zero sales, so the admin
     // sees who sold nothing), plus deactivated accounts that still have invoices
     // in the period so their history never silently disappears from the totals.
+    const receivers = await receivedByUser(client, period);
     const users = await client.user.findMany({
       where: {
-        OR: [{ active: true }, { id: { in: [...rowsByUser.keys()] } }],
+        OR: [{ active: true }, { id: { in: [...new Set([...rowsByUser.keys(), ...receivers.keys()])] } }],
       },
       select: STAFF_USER_SELECT,
     });
 
+    // Money each one took from clients in the period, whichever invoice it was for.
+    const received = receivers;
+
     const staff = users
-      .filter((user) => rowsByUser.has(user.id) || !isCustomerRole(user.role))
+      .filter((user) => rowsByUser.has(user.id) || received.has(user.id) || !isCustomerRole(user.role))
       .map((user) => ({
         ...user,
         ...buildStaffMetrics(rowsByUser.get(user.id) || []),
+        receivedAmount: received.get(user.id)?.amount ?? 0,
+        receivedCount: received.get(user.id)?.count ?? 0,
       }))
       .sort((a, b) => decimal(b.soldAmount).minus(decimal(a.soldAmount)).toNumber() || a.username.localeCompare(b.username, 'ru'));
 
     return {
-      totals: buildStaffMetrics(rows),
+      totals: {
+        ...buildStaffMetrics(rows),
+        receivedAmount: addMoney(...[...received.values()].map((entry) => entry.amount)),
+        receivedCount: [...received.values()].reduce((sum, entry) => sum + entry.count, 0),
+      },
       staff,
     };
   }
@@ -254,6 +292,99 @@ export class StaffStatsService {
       period: { start: period.start ?? null, end: period.end ?? null },
       ...metrics,
       ...(profit !== undefined ? { profit } : {}),
+    };
+  }
+
+  /**
+   * Money the staff member took from clients in the period (by payment day), whatever
+   * invoice it was for, and where it is now: an administrator's is in the main cash at
+   * once; a staff member's is on hand until handed over and confirmed. `null` when the
+   * user does not exist.
+   */
+  static async getStaffReceipts(userId: number, period: StaffStatsPeriod, client: typeof prisma = prisma) {
+    const user = await client.user.findUnique({ where: { id: userId }, select: STAFF_USER_SELECT });
+    if (!user) return null;
+    const isAdmin = String(user.role || '').toUpperCase() === 'ADMIN';
+    const where = buildReceiptsWhere(period, userId);
+
+    const notCancelled = { reversal: { is: null } };
+    // Where "Принято" differs from "Оплачено" (which counts the payments on the invoices
+    // this person sold, whoever took them): money taken on colleagues' invoices, and money
+    // colleagues took on this person's invoices. Same period rule: the day of the payment.
+    const receiptsOfAnyone = buildReceiptsWhere(period);
+    const [onOwn, onOthers, othersOnOwn] = await Promise.all([
+      client.payment.aggregate({ where: { ...where, ...notCancelled, invoice: { ...(where as any).invoice, userId } }, _sum: { amount: true } }),
+      client.payment.aggregate({ where: { ...where, ...notCancelled, invoice: { ...(where as any).invoice, userId: { not: userId } } }, _sum: { amount: true } }),
+      client.payment.aggregate({
+        where: { ...receiptsOfAnyone, ...notCancelled, userId: { not: userId }, invoice: { ...(receiptsOfAnyone as any).invoice, userId } },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const [counted, cancelled, byMethod, payments] = await Promise.all([
+      client.payment.aggregate({ where: { ...where, reversal: { is: null } }, _sum: { amount: true }, _count: { _all: true } }),
+      client.payment.aggregate({ where: { ...where, reversal: { isNot: null } }, _sum: { amount: true }, _count: { _all: true } }),
+      (client.payment.groupBy as any)({ by: ['method'], where: { ...where, reversal: { is: null } }, _sum: { amount: true }, _count: { _all: true } }),
+      client.payment.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 200,
+        select: {
+          id: true,
+          amount: true,
+          method: true,
+          createdAt: true,
+          invoiceId: true,
+          customer: { select: { name: true } },
+          invoice: { select: { user: { select: { id: true, username: true } } } },
+          reversal: { select: { createdAt: true } },
+          cashHandoverItems: { where: { active: true }, select: { handoverId: true, handover: { select: { status: true } } } },
+        },
+      }),
+    ]);
+
+    const destinationOf = (payment: (typeof payments)[number]): StaffReceiptDestination => {
+      const handover = payment.cashHandoverItems[0];
+      if (handover?.handover.status === 'confirmed') return 'confirmed';
+      if (handover?.handover.status === 'pending') return 'pending';
+      if (payment.reversal) return 'cancelled';
+      return isAdmin || payment.method !== 'cash' ? 'main_cash' : 'on_hand';
+    };
+
+    return {
+      user,
+      period: { start: period.start ?? null, end: period.end ?? null },
+      receivedAmount: addMoney(counted._sum.amount ?? 0),
+      receivedCount: counted._count._all,
+      cancelledAmount: addMoney(cancelled._sum.amount ?? 0),
+      cancelledCount: cancelled._count._all,
+      breakdown: {
+        /** Taken on invoices this person sold. */
+        onOwnInvoices: addMoney(onOwn._sum.amount ?? 0),
+        /** Taken on invoices colleagues sold. */
+        onOthersInvoices: addMoney(onOthers._sum.amount ?? 0),
+        /** Taken by colleagues on invoices this person sold (in «Оплачено», not in «Принято»). */
+        takenByOthersOnOwnInvoices: addMoney(othersOnOwn._sum.amount ?? 0),
+      },
+      byMethod: (byMethod as any[])
+        .map((row) => ({ method: String(row.method), amount: addMoney(row._sum?.amount ?? 0), count: Number(row._count?._all || 0) }))
+        .sort((a, b) => b.amount - a.amount),
+      // A staff member's cash right now (all time), as in «Моя касса» and the cash control.
+      cash: isAdmin ? null : (await CashService.myCash(userId)).summary,
+      payments: payments.map((payment) => ({
+        paymentId: payment.id,
+        at: payment.createdAt,
+        amount: payment.amount,
+        method: payment.method,
+        invoiceId: payment.invoiceId,
+        customer: payment.customer?.name ?? null,
+        cancelled: Boolean(payment.reversal),
+        handoverId: payment.cashHandoverItems[0]?.handoverId ?? null,
+        destination: destinationOf(payment),
+        /** Who sold the invoice, when it was a colleague. */
+        soldBy: payment.invoice?.user && payment.invoice.user.id !== userId ? payment.invoice.user.username : null,
+      })),
+      hasMore: counted._count._all + cancelled._count._all > payments.length,
     };
   }
 }

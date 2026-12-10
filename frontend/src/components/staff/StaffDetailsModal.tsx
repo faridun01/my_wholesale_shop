@@ -5,6 +5,7 @@ import type { StaffUser } from '../../api/staff.api';
 import StaffInvoiceDetails from './StaffInvoiceDetails';
 import StaffInvoicesList from './StaffInvoicesList';
 import StaffPeriodPicker from './StaffPeriodPicker';
+import StaffReceiptsPanel from './StaffReceiptsPanel';
 import StaffStatsPanel, { type StaffStatusFilter } from './StaffStatsPanel';
 import { DEFAULT_STAFF_PERIOD_PRESET, buildStaffPeriod, type StaffPeriod } from './staffPeriod';
 import useStaffSummary from './useStaffSummary';
@@ -119,6 +120,9 @@ export default function StaffDetailsModal({ staff, initialPeriod, canRecordPayme
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
             />
+
+            {/* Money taken from clients — what the cash control counts — not only on own sales. */}
+            <StaffReceiptsPanel userId={staff.id} period={period} refreshKey={refreshKey} />
 
             <StaffInvoicesList
               userId={staff.id}

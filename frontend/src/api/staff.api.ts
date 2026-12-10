@@ -30,10 +30,13 @@ export type StaffUser = {
   warehouse: { id: number; name: string } | null;
 };
 
-export type StaffStatsRow = StaffUser & StaffMetrics;
+/** Money taken from clients in the period (by payment day), whatever invoice it was for. */
+export type StaffReceivedTotals = { receivedAmount: MoneyValue; receivedCount: number };
+
+export type StaffStatsRow = StaffUser & StaffMetrics & StaffReceivedTotals;
 
 export type StaffStatsResponse = {
-  totals: StaffMetrics;
+  totals: StaffMetrics & StaffReceivedTotals;
   staff: StaffStatsRow[];
 };
 
@@ -89,4 +92,38 @@ export const getStaffInvoices = async (params: StaffPeriodParams & {
   const hasMore = hasMoreHeader !== undefined ? String(hasMoreHeader) === 'true' : items.length === params.limit;
 
   return { items, hasMore };
+};
+
+/** Where a received payment is now. */
+export type StaffReceiptDestination = 'main_cash' | 'on_hand' | 'pending' | 'confirmed' | 'cancelled';
+
+export type StaffReceipts = StaffReceivedTotals & {
+  user: StaffUser;
+  cancelledAmount: MoneyValue;
+  cancelledCount: number;
+  /** Why «Принято» differs from «Оплачено» (payments on the invoices this person sold). */
+  breakdown: { onOwnInvoices: MoneyValue; onOthersInvoices: MoneyValue; takenByOthersOnOwnInvoices: MoneyValue };
+  byMethod: Array<{ method: string; amount: MoneyValue; count: number }>;
+  /** A staff member's cash right now; null for an administrator (in the main cash at once). */
+  cash: { onHand: MoneyValue; pendingAmount: MoneyValue; pendingCount: number; confirmed: MoneyValue } | null;
+  payments: Array<{
+    paymentId: number;
+    at: string;
+    amount: MoneyValue;
+    method: string;
+    invoiceId: number | null;
+    customer: string | null;
+    cancelled: boolean;
+    handoverId: number | null;
+    destination: StaffReceiptDestination;
+    /** The colleague who sold the invoice; null for one's own sale. */
+    soldBy: string | null;
+  }>;
+  /** More payments in the period than listed (the newest 200 are listed; totals cover all). */
+  hasMore: boolean;
+};
+
+export const getStaffReceipts = async (userId: number, params: StaffPeriodParams) => {
+  const response = await client.get<StaffReceipts>(`/staff/${userId}/receipts`, { params: toPeriodQuery(params) });
+  return response.data;
 };

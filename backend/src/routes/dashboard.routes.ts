@@ -140,9 +140,11 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
         select: {
           id: true,
           name: true,
-          stock: true,
           unit: true,
           baseUnitName: true,
+          // Stock is what the batches hold, as on the products page and in sales (the
+          // stock column is only a cache and can lag behind).
+          batches: { select: { remainingQuantity: true } },
           packagings: {
             where: { active: true },
             select: {
@@ -275,7 +277,11 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
       ? previousMonthProductsRaw.length
       : countUniqueProductsByName(previousMonthProductsRaw as Array<{ name: string }>);
 
-    const lowStock = filterAndSortLowStock(lowStockRaw as any[]);
+    const withBatchStock = <T extends { batches?: Array<{ remainingQuantity: unknown }> }>(product: T) => {
+      const { batches, ...rest } = product;
+      return { ...rest, stock: (batches || []).reduce((sum, batch) => sum + Number(batch.remainingQuantity || 0), 0) };
+    };
+    const lowStock = filterAndSortLowStock((lowStockRaw as any[]).map(withBatchStock));
 
     const totalRevenue = Number(invoiceTotals._sum.netAmount || 0);
     const totalPaid = Number(invoiceTotals._sum.paidAmount || 0);
@@ -293,8 +299,8 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
       select: {
         id: true,
         name: true,
-        stock: true,
         unit: true,
+        batches: { select: { remainingQuantity: true } },
         category: {
           select: {
             name: true,
@@ -304,7 +310,7 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
     });
 
     const topProducts = topProductsRaw.map((p: any) => ({
-      ...p,
+      ...withBatchStock(p),
       totalSold: productSales.get(p.id) || 0
     })).sort((a: any, b: any) => b.totalSold - a.totalSold || a.id - b.id);
 
