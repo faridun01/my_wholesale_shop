@@ -231,6 +231,38 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+// How often each product of a warehouse sold lately, for the sale screen to put the
+// popular ones first. Staff only: sales figures are not for the customer portal.
+const SALES_RANK_DAYS = 90;
+router.get('/sales-rank', async (req: AuthRequest, res, next) => {
+  try {
+    if (String(req.user?.role || '').toUpperCase() === 'CUSTOMER') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const access = await getAccessContext(req);
+    const warehouseId = getScopedWarehouseId(access, req.query.warehouseId || req.query.warehouse_id);
+    if (!warehouseId || warehouseId < 0) {
+      return res.json([]);
+    }
+    const since = new Date(Date.now() - SALES_RANK_DAYS * 24 * 60 * 60 * 1000);
+    const rows = await prisma.$queryRaw<Array<{ productId: number; invoiceCount: number; quantity: unknown }>>`
+      SELECT ii.product_id AS "productId",
+             COUNT(DISTINCT ii.invoice_id)::int AS "invoiceCount",
+             COALESCE(SUM(ii.quantity - ii.returned_qty), 0) AS "quantity"
+      FROM invoice_items ii
+      JOIN invoices i ON i.id = ii.invoice_id
+      WHERE i.cancelled = false
+        AND i.warehouse_id = ${warehouseId}
+        AND i.created_at >= ${since}
+      GROUP BY ii.product_id
+    `;
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.json(rows.map((row) => ({ productId: Number(row.productId), invoiceCount: Number(row.invoiceCount), quantity: Number(row.quantity) })));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/', async (req: AuthRequest, res, next) => {
   try {
     assertNoTaxPayload(req.body);

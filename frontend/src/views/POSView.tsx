@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { ChevronRight, Banknote, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCatalogProducts } from '../api/products.api';
+import { getCatalogProducts, getProductSalesRank, type ProductSalesRank } from '../api/products.api';
 import { createInvoice } from '../api/invoices.api';
 import { getCustomers } from '../api/customers.api';
 import { getWarehouses } from '../api/warehouses.api';
@@ -202,6 +202,7 @@ export default function POSView() {
   const userWarehouseId = getUserWarehouseId(user);
   const userCustomerId = getUserCustomerId(user);
   const [products, setProducts] = useState<any[]>([]);
+  const [salesRank, setSalesRank] = useState<Map<number, ProductSalesRank>>(() => new Map());
   const [customers, setCustomers] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -519,7 +520,23 @@ export default function POSView() {
         );
       })
       .catch(console.error);
-  }, [warehouseId, userWarehouseId]);
+
+    // Staff see the products that sell most often first; a customer's order keeps the catalog order.
+    if (isCustomerPortal) {
+      setSalesRank(new Map());
+      return;
+    }
+    let isCancelled = false;
+    getProductSalesRank(Number(effectiveWarehouseId))
+      .then((ranks) => {
+        if (!isCancelled) setSalesRank(new Map(ranks.map((rank) => [rank.productId, rank])));
+      })
+      // Without the ranking the list simply keeps its usual order.
+      .catch(() => undefined);
+    return () => {
+      isCancelled = true;
+    };
+  }, [warehouseId, userWarehouseId, isCustomerPortal]);
 
   useEffect(() => {
     if (!products.length) {
@@ -1215,26 +1232,37 @@ export default function POSView() {
     }
   };
 
-  const filteredProducts = products.filter((product) => {
-    if (warehouseId && Number(product.warehouseId) !== Number(warehouseId)) {
-      return false;
-    }
-
-    if (Math.max(0, Number(product.stock || 0)) <= 0) {
-      return false;
-    }
-
-    if (cart.some((item) => Number(item.id) === Number(product.id))) {
-      return false;
-    }
-
+  const filteredProducts = React.useMemo(() => {
     const query = deferredProductSearch.trim().toLowerCase();
-    if (!query) return true;
+    const inCart = new Set(cart.map((item) => Number(item.id)));
+    const matching = products.filter((product) => {
+      if (warehouseId && Number(product.warehouseId) !== Number(warehouseId)) {
+        return false;
+      }
 
-    return [product.name, String(product.id)]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(query));
-  });
+      if (Math.max(0, Number(product.stock || 0)) <= 0) {
+        return false;
+      }
+
+      if (inCart.has(Number(product.id))) {
+        return false;
+      }
+
+      if (!query) return true;
+
+      return [product.name, String(product.id)]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query));
+    });
+    if (!salesRank.size) return matching;
+    // The most often sold first (in how many sales, then how much); the rest keep their
+    // usual order — Array.prototype.sort is stable.
+    return [...matching].sort((a, b) => {
+      const rankA = salesRank.get(Number(a.id));
+      const rankB = salesRank.get(Number(b.id));
+      return (rankB?.invoiceCount || 0) - (rankA?.invoiceCount || 0) || (rankB?.quantity || 0) - (rankA?.quantity || 0);
+    });
+  }, [products, warehouseId, cart, deferredProductSearch, salesRank]);
 
   const canAddProductFromList = (product: any) =>
     !(Number(product.stock || 0) <= 0 || (isAdmin && !warehouseId));

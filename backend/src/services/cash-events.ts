@@ -4,7 +4,9 @@ import { EventEmitter } from 'node:events';
 // staff member, a staff member only about their own cash. Sent after the change is
 // committed; the pages reload their data on it, so a lost notice costs only a delay.
 
-export type CashEventType = 'payment_accepted' | 'payment_reversed' | 'handover_sent' | 'handover_confirmed' | 'handover_returned';
+// invoice_changed: a sale, an edit, a return, a cancellation or a give-back — what customers
+// owe and what was sold changed, so the dashboard, sales, staff and customer pages reload.
+export type CashEventType = 'payment_accepted' | 'payment_reversed' | 'handover_sent' | 'handover_confirmed' | 'handover_returned' | 'invoice_changed';
 
 export type CashEvent = {
   type: CashEventType;

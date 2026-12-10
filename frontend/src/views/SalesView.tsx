@@ -39,6 +39,7 @@ import { formatCount, formatMoney, parseMoneyInput, toFixedNumber, ceilMoney, fo
 import { formatProductName } from '../utils/productName';
 import { getDefaultWarehouseId } from '../utils/warehouse';
 import { getCustomers } from '../api/customers.api';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { Badge, Button, IconButton, PageHeader } from '../components/UI';
 import SalesInvoicesSection from '../components/sales/SalesInvoicesSection';
@@ -195,6 +196,10 @@ export default function SalesView() {
     if (!isAdmin) void reloadMyStatsRef.current();
   }, [fetchInvoices, isAdmin]);
 
+  // Sales, payments, returns and cancellations made elsewhere (another tab, device or
+  // colleague) and coming back to the page reload the list and the seller's figures.
+  useCustomerFinanceRefresh(() => void reloadInvoicesAndStats(), { liveCashEvents: true });
+
   const handleMyStatsPeriodChange = (period: StaffPeriod) => {
     setMyStatsPeriod(period);
     setDateFrom(period.start || '');
@@ -273,6 +278,15 @@ export default function SalesView() {
     user,
     fetchInvoices: reloadInvoicesAndStats,
   });
+
+  // An old invoice filed under the service customer ("Без названия", not in the list)
+  // opens with no customer chosen, so it cannot be saved until a real one is picked.
+  useEffect(() => {
+    if (!showEditModal || editCustomerId === '' || customers.length === 0) return;
+    if (!customers.some((customer) => Number(customer.id) === Number(editCustomerId))) {
+      setEditCustomerId('');
+    }
+  }, [showEditModal, editCustomerId, customers]);
 
   const fetchWarehouses = async () => {
     try {
@@ -1372,11 +1386,18 @@ export default function SalesView() {
                     <span className="text-xs font-bold text-slate-600 shrink-0">Клиент:</span>
                     <select
                       aria-label="Покупатель"
+                      aria-invalid={!editCustomerId}
                       value={editCustomerId}
                       onChange={(e) => setEditCustomerId(e.target.value ? Number(e.target.value) : '')}
-                      className="h-8 w-full max-w-sm rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 text-xs font-bold text-slate-900 outline-none transition-all focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs"
+                      className={clsx(
+                        'h-8 w-full max-w-sm rounded-lg border bg-slate-50/60 px-2.5 text-xs font-bold text-slate-900 outline-none transition-all focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 shadow-2xs',
+                        editCustomerId ? 'border-slate-200' : 'border-amber-400',
+                      )}
                     >
-                      <option value="">Без названия</option>
+                      {/* A sale always names a real customer: there is no "no customer" choice. */}
+                      <option value="" disabled>
+                        — Выберите клиента —
+                      </option>
                       {customers.map((customer) => (
                         <option key={customer.id} value={customer.id}>
                           {customer.name}
@@ -1759,7 +1780,8 @@ export default function SalesView() {
                 <button
                   type="button"
                   onClick={handleUpdateInvoice}
-                  disabled={isSavingEdit}
+                  disabled={isSavingEdit || !editCustomerId}
+                  title={!editCustomerId ? 'Выберите клиента' : undefined}
                   className="inline-flex h-8.5 items-center justify-center gap-1.5 rounded-lg bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 text-xs font-black uppercase tracking-wider text-white shadow-xs active:scale-95 disabled:opacity-50 transition-all"
                 >
                   {isSavingEdit ? (

@@ -4,6 +4,7 @@ import { AnimatePresence } from 'motion/react';
 import { clsx } from 'clsx';
 import { ChevronRight, Search, UserCheck, Warehouse as WarehouseIcon } from 'lucide-react';
 import { getStaffStats, type StaffStatsResponse, type StaffStatsRow } from '../api/staff.api';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { formatCount, formatMoney } from '../utils/format';
 import { EmptyState, PageHeader, Skeleton } from '../components/UI';
@@ -91,6 +92,9 @@ export default function StaffView() {
   useEffect(() => {
     void loadStats();
   }, [loadStats]);
+
+  // Sales, payments, returns and cancellations change the figures: reload them live.
+  useCustomerFinanceRefresh(() => void loadStats(), { liveCashEvents: true });
 
   const visibleStaff = useMemo(() => {
     const query = search.trim().toLowerCase();

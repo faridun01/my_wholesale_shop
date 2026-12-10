@@ -198,21 +198,18 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
           netAmount: true,
         },
       }),
-      prisma.invoiceItem.groupBy({
-        by: ['productId'],
-        where: {
-          invoice: invoiceWhere,
-        },
-        _sum: {
-          quantity: true,
-        },
-        orderBy: {
-          _sum: {
-            quantity: 'desc',
-          },
-        },
-        take: 5,
-      }),
+      // Sold minus returned: a returned item was not sold.
+      prisma.$queryRaw<Array<{ productId: number; soldQuantity: unknown }>>(Prisma.sql`
+        SELECT ii.product_id AS "productId", SUM(ii.quantity - ii.returned_qty) AS "soldQuantity"
+        FROM invoice_items ii
+        JOIN invoices i ON i.id = ii.invoice_id
+        WHERE i.cancelled = false
+          ${typeof invoiceWhere.warehouseId === 'number' ? Prisma.sql`AND i.warehouse_id = ${invoiceWhere.warehouseId}` : Prisma.empty}
+        GROUP BY ii.product_id
+        HAVING SUM(ii.quantity - ii.returned_qty) > 0
+        ORDER BY SUM(ii.quantity - ii.returned_qty) DESC, ii.product_id ASC
+        LIMIT 5
+      `),
       getDashboardProfit(selectedWarehouseId),
       getTotalOutstandingDebt(prisma, debtInvoiceWhere.warehouseId),
       prisma.reminder.findMany({
@@ -287,9 +284,9 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
 
     const totalProfit = Number(totalProfitAggregate || 0);
     const productSales = new Map(
-      topProductSalesRaw.map((item: any) => [Number(item.productId), Number(item._sum.quantity || 0)])
+      topProductSalesRaw.map((item) => [Number(item.productId), Number(item.soldQuantity || 0)])
     );
-    const topProductIds = topProductSalesRaw.map((item: any) => Number(item.productId));
+    const topProductIds = topProductSalesRaw.map((item) => Number(item.productId));
 
     const topProductsRaw = await prisma.product.findMany({
       where: { id: { in: topProductIds }, warehouseId: isAdmin ? undefined : (access.warehouseId ?? -1) },
@@ -309,7 +306,7 @@ router.get('/summary', async (req: AuthRequest, res, next) => {
     const topProducts = topProductsRaw.map((p: any) => ({
       ...p,
       totalSold: productSales.get(p.id) || 0
-    })).sort((a: any, b: any) => b.totalSold - a.totalSold);
+    })).sort((a: any, b: any) => b.totalSold - a.totalSold || a.id - b.id);
 
     const currentRevenue = Number(currentMonthInvoiceStats._sum.netAmount || 0);
     const previousRevenue = Number(previousMonthInvoiceStats._sum.netAmount || 0);

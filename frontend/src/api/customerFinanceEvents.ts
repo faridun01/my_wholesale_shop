@@ -50,7 +50,7 @@ export function useCustomerFinanceRefresh(refresh: () => void, options?: { enabl
     document.addEventListener('visibilitychange', onVisibility);
     const unsubscribeCash = liveCashEvents
       ? subscribeCashEvents((event) => {
-          if (event.type === 'payment_accepted' || event.type === 'payment_reversed' || event.type === 'resync') {
+          if (event.type === 'payment_accepted' || event.type === 'payment_reversed' || event.type === 'invoice_changed' || event.type === 'resync') {
             invalidateReferenceCachePrefix('customers');
             schedule();
           }

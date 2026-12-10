@@ -91,3 +91,11 @@ export const writeOffProduct = async (id: number, data: { quantity: number; reas
   const response = await financialPost(`/products/${id}/write-off`, data);
   return response.data;
 };
+
+export type ProductSalesRank = { productId: number; invoiceCount: number; quantity: number };
+
+/** How often each product of the warehouse sold over the last 90 days (staff only). */
+export const getProductSalesRank = async (warehouseId: number): Promise<ProductSalesRank[]> => {
+  const response = await client.get('/products/sales-rank', { params: { warehouseId } });
+  return Array.isArray(response.data) ? response.data : [];
+};

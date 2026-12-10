@@ -531,10 +531,16 @@ const useSalesEditInvoice = ({
       }
     }
 
+    // Every sale names a real customer (the server refuses the service "Без названия" too).
+    if (!editCustomerId) {
+      toast.error('Выберите клиента');
+      return;
+    }
+
     setIsSavingEdit(true);
     try {
       const res = await client.put(`/invoices/${selectedInvoice.id}`, {
-        customerId: editCustomerId || null,
+        customerId: editCustomerId,
         items: payloadItems,
         discount: Number(editDiscount || 0),
       });

@@ -90,6 +90,8 @@ suite('full financial lifecycle through the real routes', () => {
     app.use('/products', (await import('../routes/products.routes.js')).default);
     app.use('/reports', (await import('../routes/reports.routes.js')).default);
     app.use('/customers', (await import('../routes/customers.routes.js')).default);
+    app.use('/dashboard', (await import('../routes/dashboard.routes.js')).default);
+    app.use('/staff', (await import('../routes/staff.routes.js')).default);
     app.use((error: any, _req: any, res: any, _next: any) => res.status(error.status || 400).json({ error: error.message }));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -601,6 +603,98 @@ suite('full financial lifecycle through the real routes', () => {
     const own = await getPortalInvoice(ownerId, today);
     expect([own!.items.length, money(own!.invoiceBalance), own!.paymentEvents.length]).toEqual([1, 250, 1]);
     expect(JSON.stringify(own)).not.toContain('costPrice');
+  });
+
+  it('keeps the dashboard, staff, customers and sales history in agreement through sale, payment, return and cancellation', async () => {
+    const buyerId = (await db.customer.create({ data: { name: `Agree ${crypto.randomUUID()}` } })).id;
+    const often = await newProduct(10);
+    const rare = await newProduct(10);
+    expect((await restock(often, 100, 5)).status).toBe(200);
+    expect((await restock(rare, 100, 5)).status).toBe(200);
+    const sale = async (productId: number, quantity: number) => {
+      const response = await call('POST', '/invoices', {
+        customerId: buyerId, warehouseId, items: [{ productId, quantity, sellingPrice: '10', discount: 0 }], discount: 0, paidAmount: 0, idempotencyKey: key(),
+      });
+      expect(response.status).toBe(201);
+      return response.data;
+    };
+
+    // Every screen against the database, for this warehouse.
+    const agree = async () => {
+      const [db1] = await db.$queryRaw<any[]>`
+        SELECT COUNT(*)::int AS orders, COALESCE(SUM(net_amount), 0)::float AS revenue FROM invoices WHERE cancelled = false AND warehouse_id = ${warehouseId}`;
+      const dashboard = (await call('GET', `/dashboard/summary?warehouseId=${warehouseId}`)).data;
+      const staff = (await call('GET', `/staff/stats?warehouseId=${warehouseId}`)).data;
+      const customers = (await call('GET', `/customers?warehouseId=${warehouseId}&limit=1000`)).data as any[];
+      const list = (await call('GET', `/invoices?warehouseId=${warehouseId}&limit=1000`)).data as any[];
+      const active = list.filter((invoice) => !invoice.cancelled);
+      const listDebt = addMoney(...active.map((invoice) => Math.max(0, money(invoice.netAmount) - Math.min(Math.max(0, money(invoice.balancePaidAmount)), money(invoice.netAmount)))));
+      expect(money(dashboard.totalRevenue)).toBe(db1.revenue);
+      expect(dashboard.totalOrders).toBe(db1.orders);
+      expect(money(staff.totals.soldAmount)).toBe(db1.revenue);
+      expect(staff.totals.invoicesCount).toBe(db1.orders);
+      expect(money(dashboard.totalDebts)).toBe(addMoney(...customers.map((customer) => customer.balance)));
+      expect(money(staff.totals.debtAmount)).toBe(listDebt);
+      expect(addMoney(staff.totals.paidAmount, staff.totals.debtAmount)).toBe(money(staff.totals.soldAmount));
+      expect(active.length).toBe(db1.orders);
+      return { dashboard, customers, buyer: customers.find((customer) => customer.id === buyerId) };
+    };
+
+    const before = await agree();
+    const first = await sale(often, 3);
+    await sale(often, 2);
+    await sale(rare, 1);
+    let now = await agree();
+    expect(money(now.dashboard.totalRevenue)).toBe(addMoney(before.dashboard.totalRevenue, 60));
+    expect(money(now.buyer.balance)).toBe(60);
+
+    // The sale screen puts the product sold in more sales first.
+    const rank = (await call('GET', `/products/sales-rank?warehouseId=${warehouseId}`)).data as any[];
+    const rankOf = (id: number) => rank.find((row) => row.productId === id);
+    expect([rankOf(often).invoiceCount, rankOf(often).quantity, rankOf(rare).invoiceCount]).toEqual([2, 5, 1]);
+    expect((await fetch(`${baseUrl}/products/sales-rank?warehouseId=${warehouseId}`, { headers: { Authorization: `Bearer ${token}`, 'x-test-role': 'CUSTOMER' } })).status).toBe(403);
+
+    expect((await call('POST', '/payments', { invoice_id: first.id, customer_id: buyerId, amount: 30, method: 'cash', idempotency_key: key() })).status).toBe(201);
+    now = await agree();
+    expect(money(now.buyer.balance)).toBe(30);
+
+    // Return one of the 3 from the paid invoice: revenue and the top product both drop by one.
+    const invoice = await invoiceOf(first.id);
+    expect((await returnItems(first.id, [{ invoiceItemId: invoice.items[0].id, quantity: 1 }])).status).toBe(200);
+    now = await agree();
+    expect(money(now.dashboard.totalRevenue)).toBe(addMoney(before.dashboard.totalRevenue, 50));
+    const top = now.dashboard.topProducts.find((product: any) => product.id === often);
+    if (top) expect(top.totalSold).toBe(4);
+
+    // Cancel the unpaid one: gone from revenue, orders and debt everywhere.
+    const rareInvoice = (await call('GET', `/invoices?warehouseId=${warehouseId}&limit=1000`)).data.find((row: any) => row.items?.some((item: any) => item.productId === rare) && !row.cancelled);
+    expect((await call('DELETE', `/invoices/${rareInvoice.id}`)).status).toBe(200);
+    now = await agree();
+    expect(money(now.dashboard.totalRevenue)).toBe(addMoney(before.dashboard.totalRevenue, 40));
+    expect(money(now.buyer.balance)).toBe(20);
+  });
+
+  it('refuses a sale without a real customer, on a new sale and on an edit', async () => {
+    const product = await newProduct(10);
+    expect((await restock(product, 10, 5)).status).toBe(200);
+    const serviceCustomerId = (await db.customer.findFirst({ where: { name: { equals: 'Без названия', mode: 'insensitive' } } }))?.id
+      ?? (await db.customer.create({ data: { name: 'Без названия' } })).id;
+    const items = [{ productId: product, quantity: 1, sellingPrice: '10', discount: 0 }];
+    const invoicesBefore = await db.invoice.count();
+
+    for (const customer of [undefined, null, 0, 'abc', serviceCustomerId, 99999999]) {
+      const response = await call('POST', '/invoices', { customerId: customer, warehouseId, items, discount: 0, paidAmount: 0, idempotencyKey: key() });
+      expect(response.status).toBe(400);
+    }
+    expect((await call('POST', '/invoices', { warehouseId, items, discount: 0, paidAmount: 0, idempotencyKey: key() })).data.error).toMatch(/Выберите клиента/);
+    expect(await db.invoice.count()).toBe(invoicesBefore);
+
+    const sale = await call('POST', '/invoices', { customerId, warehouseId, items, discount: 0, paidAmount: 0, idempotencyKey: key() });
+    expect(sale.status).toBe(201);
+    for (const customer of [null, serviceCustomerId]) {
+      expect((await call('PUT', `/invoices/${sale.data.id}`, { customerId: customer })).status).toBe(400);
+    }
+    expect((await db.invoice.findUniqueOrThrow({ where: { id: sale.data.id } })).customerId).toBe(customerId);
   });
 
   it('counts old goods-return offsets as received money in staff totals', async () => {

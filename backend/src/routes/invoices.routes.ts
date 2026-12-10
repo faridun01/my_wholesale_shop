@@ -6,7 +6,7 @@ import { getInvoiceHistory } from '../services/invoice-history.service.js';
 import { AuditService } from '../services/audit.service.js';
 import { AuthRequest } from '../middlewares/auth.middleware.js';
 import { ensureWarehouseAccess, getAccessContext, getScopedWarehouseId } from '../utils/access.js';
-import { getCanonicalDefaultCustomer } from '../utils/defaultCustomer.js';
+import { isDefaultCustomerName } from '../utils/defaultCustomer.js';
 import { parsePaginationQuery, setPaginationHeaders } from '../utils/pagination.js';
 import { getLineCost, getInvoiceLineRevenues } from './reports.helpers.js';
 import { buildInvoiceListSql, buildInvoiceListWhere, sanitizeInvoiceCreatePayload } from './invoices.helpers.js';
@@ -15,6 +15,35 @@ import { publishCashEvent } from '../services/cash-events.js';
 import { addMoney, assertNoTaxPayload, balancePaidAmount, goodsReturnPaymentAdjustments, isGoodsReturnPaymentAdjustment } from '../utils/financial.js';
 
 const router = Router();
+
+export const SALE_CUSTOMER_REQUIRED_ERROR = 'Выберите клиента: продажа без клиента не оформляется';
+
+/**
+ * Every sale names a real customer. A sale filed under the service customer
+ * ("Без названия") would hold a debt that no customer list, debts page, act or dashboard
+ * shows, so it is refused — on a new sale and when an invoice is edited alike.
+ */
+const resolveSaleCustomer = async (raw: unknown): Promise<{ id: number } | { error: string }> => {
+  const customerId = Number(raw);
+  if (!Number.isSafeInteger(customerId) || customerId <= 0) return { error: SALE_CUSTOMER_REQUIRED_ERROR };
+  const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, active: true } });
+  if (!customer || !customer.active) return { error: 'Клиент не найден' };
+  if (isDefaultCustomerName(customer.name)) return { error: SALE_CUSTOMER_REQUIRED_ERROR };
+  return { id: customer.id };
+};
+
+// Every successful change to invoices (sale, edit, return, cancellation) tells the open
+// pages to reload — after the response, so only committed changes are announced.
+router.use((req: AuthRequest, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && req.user?.id) {
+        publishCashEvent({ type: 'invoice_changed', userId: req.user.id, username: req.user.username });
+      }
+    });
+  }
+  next();
+});
 
 const isAdminRequest = (req: AuthRequest) => String(req.user?.role || '').toUpperCase() === 'ADMIN';
 // A user with the canCancelInvoices grant (Settings → Users → "Может отменять
@@ -170,11 +199,11 @@ router.post('/', async (req: AuthRequest, res, next) => {
       return res.status(400).json({ error: 'Warehouse ID is required' });
     }
 
-    const requestedCustomerId = Number(req.body.customerId);
-    const customerId =
-      Number.isFinite(requestedCustomerId) && requestedCustomerId > 0
-        ? requestedCustomerId
-        : (await getCanonicalDefaultCustomer(prisma, userId)).id;
+    const saleCustomer = await resolveSaleCustomer(req.body.customerId);
+    if ('error' in saleCustomer) {
+      return res.status(400).json({ error: saleCustomer.error });
+    }
+    const customerId = saleCustomer.id;
 
     const invoice = await InvoiceService.createInvoice({
       ...sanitizeInvoiceCreatePayload(req.body, access.isAdmin),
@@ -215,19 +244,11 @@ router.put('/:id', async (req: AuthRequest, res, next) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const requestedCustomerId = Number(req.body.customerId);
-    const customerId =
-      Number.isFinite(requestedCustomerId) && requestedCustomerId > 0
-        ? requestedCustomerId
-        : (await getCanonicalDefaultCustomer(prisma, req.user?.id || null)).id;
-
-    const customer = await prisma.customer.findUnique({
-      where: { id: customerId },
-      select: { id: true, active: true },
-    });
-    if (!customer || !customer.active) {
-      return res.status(400).json({ error: 'Customer not found' });
+    const saleCustomer = await resolveSaleCustomer(req.body.customerId);
+    if ('error' in saleCustomer) {
+      return res.status(400).json({ error: saleCustomer.error });
     }
+    const customerId = saleCustomer.id;
 
     const hasItemsUpdate = Array.isArray(req.body.items);
     const invoice = hasItemsUpdate

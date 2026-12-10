@@ -86,6 +86,7 @@ router.post('/give-back', async (req: AuthRequest, res, next) => {
       await AuditService.record(tx, { userId: req.user!.id, action: 'MONEY_RETURNED', entity: 'Payment', entityId: payment.id, ipAddress: req.ip, details: { invoiceId, amount, method } });
       return payment;
     });
+    publishCashEvent({ type: 'invoice_changed', userId: req.user!.id, username: req.user!.username });
     res.status(201).json(result);
   } catch (error) { next(error); }
 });

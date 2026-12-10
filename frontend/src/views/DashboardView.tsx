@@ -19,6 +19,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { getDashboardSummary } from '../api/dashboard.api';
+import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { formatCount, formatMoney, formatPercent } from '../utils/format';
 import { filterWarehousesForUser, getCurrentUser, getUserWarehouseId, isAdminUser } from '../utils/userAccess';
@@ -201,6 +202,15 @@ export default function DashboardView() {
     lastSummaryWarehouseIdRef.current = selectedWarehouseId;
     getDashboardSummary(selectedWarehouseId ? Number(selectedWarehouseId) : null).then(setSummary).catch(console.error);
   }, [selectedWarehouseId]);
+
+  // A sale, payment, return or cancellation — here, on another tab or device — and coming
+  // back to the page reload the figures, so the dashboard never shows yesterday's numbers.
+  useCustomerFinanceRefresh(
+    () => {
+      getDashboardSummary(selectedWarehouseId ? Number(selectedWarehouseId) : null).then(setSummary).catch(console.error);
+    },
+    { liveCashEvents: isAdmin },
+  );
 
   useEffect(() => {
     if (hasLoadedWarehousesRef.current) {

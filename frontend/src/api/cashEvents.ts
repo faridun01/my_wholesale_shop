@@ -10,7 +10,8 @@ const REOPEN_DELAY = 15000;
 
 export type CashEvent = {
   /** resync: the connection came back, notices sent meanwhile may be missed. */
-  type: 'payment_accepted' | 'payment_reversed' | 'handover_sent' | 'handover_confirmed' | 'handover_returned' | 'resync';
+  /** invoice_changed: a sale, edit, return, cancellation or give-back. */
+  type: 'payment_accepted' | 'payment_reversed' | 'handover_sent' | 'handover_confirmed' | 'handover_returned' | 'invoice_changed' | 'resync';
   userId?: number;
   username?: string;
   handoverId?: number;
