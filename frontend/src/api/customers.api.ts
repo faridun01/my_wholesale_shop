@@ -39,3 +39,30 @@ export const getCustomerHistory = async (id: number, options?: { warehouseId?: n
   fetchAllPages(`/customers/${id}/history`, {
     warehouseId: options?.warehouseId ? String(options.warehouseId) : undefined,
   });
+
+const STATEMENT_LINES_CHUNK = 200;
+
+/**
+ * Invoice lines of many customers (administrators only), keyed by customer id: one request
+ * per 200 customers instead of one per customer, so a long debtors list stays far below the
+ * API rate limit. Throws if any part fails: an act must not be built from part of the data.
+ */
+export const getCustomersStatementLines = async (
+  customerIds: number[],
+  options?: { warehouseId?: number | string | null },
+): Promise<Record<number, any[]>> => {
+  const ids = [...new Set(customerIds)];
+  const result: Record<number, any[]> = {};
+  for (let start = 0; start < ids.length; start += STATEMENT_LINES_CHUNK) {
+    const chunk = ids.slice(start, start + STATEMENT_LINES_CHUNK);
+    const response = await client.get('/customers/statement-lines', {
+      params: { ids: chunk.join(','), warehouseId: options?.warehouseId ? String(options.warehouseId) : undefined },
+    });
+    Object.assign(result, response.data || {});
+  }
+  // A customer with no invoice in scope has none, not "unknown".
+  ids.forEach((id) => {
+    result[id] ||= [];
+  });
+  return result;
+};

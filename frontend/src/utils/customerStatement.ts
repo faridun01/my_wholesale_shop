@@ -50,7 +50,12 @@ const nonNegative = (value: unknown) => {
 
 export function buildStatementRow(invoice: StatementSourceInvoice): StatementRow {
   const amount = nonNegative(invoice.netAmount);
-  const storedPaid = Number(invoice.balancePaidAmount);
+  // The server's figure when present; otherwise computed from the payments (null must not
+  // read as 0, which would silently drop every payment from the line).
+  const storedPaid =
+    invoice.balancePaidAmount === undefined || invoice.balancePaidAmount === null || invoice.balancePaidAmount === ''
+      ? NaN
+      : Number(invoice.balancePaidAmount);
   const paidTowardBalance = Number.isFinite(storedPaid)
     ? storedPaid
     : balancePaidAmount((invoice.paymentEvents || invoice.payments) as any[], invoice.paidAmount);

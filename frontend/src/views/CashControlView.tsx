@@ -381,6 +381,9 @@ export default function CashControlView() {
   const periodConfirmed = inPeriod.filter((h) => h.status === 'confirmed');
   const periodReceipts = receiptsInPeriod.filter(counts);
   const periodTotal = addMoney(...periodConfirmed.map((h) => h.amount), ...periodReceipts.map((r) => r.amount));
+  // Staff hand over cash only; an administrator may also take a card or a transfer, which
+  // is in the account, not in the cash drawer.
+  const periodNonCash = addMoney(...periodReceipts.filter((r) => r.method !== 'cash').map((r) => r.amount));
   const incomeSummary = (handovers: number, direct: number) =>
     [
       handovers ? `${handovers} ${plural(handovers, ['передача', 'передачи', 'передач'])} от сотрудников` : '',
@@ -498,6 +501,11 @@ export default function CashControlView() {
                       <p className="text-[11px] text-slate-600">
                         {incomeSummary(periodConfirmed.length, periodReceipts.length) || 'Приёмов не было'}
                       </p>
+                      {toCents(periodNonCash) > 0 && (
+                        <p className="text-[11px] text-slate-600">
+                          в т.ч. картой и переводом: <span className="font-semibold">{formatMoney(periodNonCash)}</span>, наличными: <span className="font-semibold">{formatMoney(addMoney(periodTotal, -periodNonCash))}</span>
+                        </p>
+                      )}
                     </div>
                     <span className="shrink-0 font-mono text-lg font-black tabular-nums text-emerald-800">{formatMoney(periodTotal)}</span>
                   </div>

@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
-import { AlertCircle, CalendarRange, ChevronDown, FileText, RefreshCw, Store } from 'lucide-react';
+import { AlertCircle, CalendarRange, ChevronDown, FileText, Loader2, RefreshCw, Store } from 'lucide-react';
 import { Badge } from '../components/UI';
 import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
 import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
-import { getMyStatement, type PortalStatement, type PortalStatementInvoice, type PortalStatementItem } from '../api/portal.api';
 import {
+  getAllPortalLines,
+  getPortalInvoice,
+  getPortalLinesPage,
+  getPortalSummary,
+  type PortalFilter,
+  type PortalInvoiceDetails,
+  type PortalLine,
+  type PortalStatementItem,
+  type PortalStatusFilter,
+  type PortalSummary,
+} from '../api/portal.api';
+import {
+  buildStatementRow,
   buildStatementRows,
-  filterStatementRows,
   formatStatementDate,
   statementStatusLabel,
   sumStatementRows,
@@ -16,11 +27,17 @@ import {
   UNPAID_SCOPE_LABEL,
   type StatementCustomer,
   type StatementRow,
+  type StatementSourceInvoice,
   type StatementStatus,
-  type StatementStatusFilter,
 } from '../utils/customerStatement';
 import { formatCount, formatMoney, toLocalDateKey } from '../utils/format';
 import { isGoodsReturnPaymentAdjustment } from '../utils/financial';
+
+const PAGE_SIZE = 50;
+
+type DetailsState = { state: 'loading' } | { state: 'error' } | { state: 'ready'; invoice: PortalInvoiceDetails };
+
+const errorMessage = (error: any, fallback: string) => error?.response?.data?.error || fallback;
 
 type PeriodPreset = 'all' | 'month' | 'prevMonth' | 'quarter' | 'year' | 'custom';
 
@@ -33,7 +50,7 @@ const periodOptions: Array<{ key: PeriodPreset; label: string }> = [
   { key: 'custom', label: 'Свой период' },
 ];
 
-const statusOptions: Array<{ key: StatementStatusFilter; label: string }> = [
+const statusOptions: Array<{ key: PortalStatusFilter; label: string }> = [
   { key: 'all', label: 'Все' },
   { key: 'debt', label: 'С долгом' },
   { key: 'paid', label: 'Оплаченные' },
@@ -80,86 +97,136 @@ const chipClass = (active: boolean) =>
 /**
  * The customer's own reconciliation statement: what was bought, paid and is still owed,
  * filterable by period, status and warehouse, and downloadable as a PDF at any time.
+ * The server filters, totals and pages it: the page costs the same with ten invoices or
+ * ten thousand.
  */
 export default function MyStatementView() {
-  const [statement, setStatement] = useState<PortalStatement | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // null until the first answer: the page opens on the invoices still owed on, if any.
+  const [status, setStatus] = useState<PortalStatusFilter | null>(null);
   const [period, setPeriod] = useState<PeriodPreset>('all');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
-  const [status, setStatus] = useState<StatementStatusFilter>('all');
   const [warehouseId, setWarehouseId] = useState<number | null>(null);
+  const [summary, setSummary] = useState<PortalSummary | null>(null);
+  const [lines, setLines] = useState<PortalLine[]>([]);
+  const [pagesLoaded, setPagesLoaded] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<number, DetailsState>>({});
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [busy, setBusy] = useState<StatementAction | null>(null);
-  const hasAppliedDefaultStatus = useRef(false);
-
-  const loadStatement = useCallback(async () => {
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const data = await getMyStatement();
-      // The statement opens on the invoices still owed on, when there are any; "Все" is
-      // one tap away. Only on the first load, so a refresh keeps the customer's choice.
-      if (!hasAppliedDefaultStatus.current) {
-        hasAppliedDefaultStatus.current = true;
-        if (buildStatementRows(data.invoices).some((row) => row.balance > STATEMENT_EPSILON)) {
-          setStatus('debt');
-        }
-      }
-      setStatement(data);
-    } catch (error: any) {
-      setLoadError(error?.response?.data?.error || 'Не удалось загрузить акт сверки');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadStatement();
-  }, [loadStatement]);
-
-  // Coming back to the page (e.g. after paying) reloads it, so the debt shown and the PDF
-  // are always the database's current figures.
-  useCustomerFinanceRefresh(() => {
-    loadStatement();
-  });
-
-  const invoicesById = useMemo(
-    () => new Map((statement?.invoices || []).map((invoice) => [invoice.id, invoice] as const)),
-    [statement],
-  );
-  const allRows = useMemo(() => buildStatementRows(statement?.invoices || []), [statement]);
-  const overall = useMemo(() => sumStatementRows(allRows), [allRows]);
-
-  const warehouses = useMemo(() => {
-    const byId = new Map<number, string>();
-    allRows.forEach((row) => {
-      if (row.warehouseId) byId.set(row.warehouseId, row.warehouseName);
-    });
-    return Array.from(byId, ([id, name]) => ({ id, name }));
-  }, [allRows]);
+  // Only the newest request may update the page: filters can change faster than answers come.
+  const latestRequest = useRef(0);
 
   const range = useMemo(
     () => (period === 'custom' ? { from: customFrom || undefined, to: customTo || undefined } : getPresetRange(period)),
     [period, customFrom, customTo],
   );
   const isRangeInvalid = Boolean(range.from && range.to && range.from > range.to);
+  const filter = useMemo<PortalFilter | null>(
+    () => (status && !isRangeInvalid ? { ...range, status, warehouseId } : null),
+    [range, status, warehouseId, isRangeInvalid],
+  );
+  const filterKey = JSON.stringify(filter);
 
-  const periodRows = useMemo(
-    () => (isRangeInvalid ? [] : filterStatementRows(allRows, { ...range, warehouseId })),
-    [allRows, range, warehouseId, isRangeInvalid],
-  );
-  const visibleRows = useMemo(() => filterStatementRows(periodRows, { status }), [periodRows, status]);
-  const visibleTotals = useMemo(() => sumStatementRows(visibleRows), [visibleRows]);
-  const statusCounts = useMemo(
-    () => ({
-      all: periodRows.length,
-      debt: periodRows.filter((row) => row.balance > STATEMENT_EPSILON).length,
-      paid: periodRows.filter((row) => row.status === 'paid').length,
-    }),
-    [periodRows],
-  );
+  const chooseOpeningStatus = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const opening = await getPortalSummary({ status: 'all' });
+      setStatus(opening.overall.balance > STATEMENT_EPSILON ? 'debt' : 'all');
+    } catch (error) {
+      setLoadError(errorMessage(error, 'Не удалось загрузить акт сверки'));
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void chooseOpeningStatus();
+  }, [chooseOpeningStatus]);
+
+  /** The figures and the first rows of the filter; a refresh keeps as many rows as were shown. */
+  const loadFirst = useCallback(async (current: PortalFilter, keepRows = 0) => {
+    const request = ++latestRequest.current;
+    const pages = Math.max(1, Math.ceil(keepRows / PAGE_SIZE));
+    if (!keepRows) setIsLoading(true);
+    try {
+      const [nextSummary, first] = await Promise.all([
+        getPortalSummary(current),
+        getPortalLinesPage(current, 1, Math.min(pages * PAGE_SIZE, 1000)),
+      ]);
+      if (request !== latestRequest.current) return;
+      setSummary(nextSummary);
+      setLines(first.rows);
+      setPagesLoaded(Math.ceil(first.rows.length / PAGE_SIZE) || 1);
+      setHasMore(first.hasMore);
+      setLoadError(null);
+    } catch (error) {
+      if (request === latestRequest.current) setLoadError(errorMessage(error, 'Не удалось загрузить акт сверки'));
+    } finally {
+      if (request === latestRequest.current) setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!filter) return;
+    setExpandedId(null);
+    void loadFirst(filter);
+    // filterKey stands for filter
+  }, [filterKey, loadFirst]);
+
+  // Coming back to the page (e.g. after paying) reloads it, so the debt shown and the PDF
+  // are always the database's current figures.
+  useCustomerFinanceRefresh(() => {
+    if (!filter) return;
+    setDetails({});
+    void loadFirst(filter, lines.length);
+  });
+
+  const loadMore = async () => {
+    if (!filter || isLoadingMore || !hasMore) return;
+    const request = latestRequest.current;
+    setIsLoadingMore(true);
+    try {
+      const next = await getPortalLinesPage(filter, pagesLoaded + 1, PAGE_SIZE);
+      if (request !== latestRequest.current) return;
+      // A new invoice moves the list down by one: drop the repeated row instead of showing it twice.
+      setLines((current) => {
+        const seen = new Set(current.map((line) => line.id));
+        return [...current, ...next.rows.filter((line) => !seen.has(line.id))];
+      });
+      setPagesLoaded((count) => count + 1);
+      setHasMore(next.hasMore);
+    } catch (error) {
+      toast.error(errorMessage(error, 'Не удалось загрузить накладные'));
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
+  const loadDetails = async (id: number) => {
+    setDetails((current) => ({ ...current, [id]: { state: 'loading' } }));
+    try {
+      const invoice = await getPortalInvoice(id);
+      setDetails((current) => ({ ...current, [id]: { state: 'ready', invoice } }));
+    } catch {
+      setDetails((current) => ({ ...current, [id]: { state: 'error' } }));
+    }
+  };
+
+  const toggleInvoice = (id: number) => {
+    setExpandedId((current) => (current === id ? null : id));
+    const known = details[id];
+    if (!known || known.state === 'error') void loadDetails(id);
+  };
+
+  const rows = useMemo(() => lines.map((line) => buildStatementRow(line as StatementSourceInvoice)), [lines]);
+  const overall = summary?.overall ?? { count: 0, amount: 0, paid: 0, returned: 0, balance: 0 };
+  const visibleTotals = summary?.period ?? { count: 0, amount: 0, paid: 0, returned: 0, balance: 0 };
+  const statusCounts = summary?.counts ?? { all: 0, debt: 0, paid: 0 };
+  const warehouses = summary?.warehouses ?? [];
 
   const periodLabel = useMemo(() => {
     const parts: string[] = [];
@@ -174,29 +241,34 @@ export default function MyStatementView() {
   }, [range, warehouseId, warehouses]);
 
   const handleAction = async (action: StatementAction) => {
-    if (!statement || busy) return;
-    if (visibleRows.length === 0) {
+    if (!summary || !filter || busy) return;
+    if (visibleTotals.count === 0) {
       toast.error('По выбранным фильтрам накладных нет');
       return;
     }
-
-    const visibleIds = new Set(visibleRows.map((row) => row.id));
-    const statementCustomer: StatementCustomer = {
-      id: statement.customer.id,
-      name: statement.customer.name,
-      phone: statement.customer.phone || undefined,
-      purchasedTotal: visibleTotals.amount,
-      paidTotal: visibleTotals.paid,
-      debtTotal: visibleTotals.balance,
-      statusLabel: '',
-      invoices: statement.invoices.filter((invoice) => visibleIds.has(invoice.id)),
-      periodLabel,
-      scopeLabel: status === 'debt' ? UNPAID_SCOPE_LABEL : status === 'paid' ? 'только оплаченные' : undefined,
-      currentDebt: overall.balance,
-    };
+    if (visibleTotals.count > summary.exportMaxLines) {
+      toast.error(`В акте ${formatCount(visibleTotals.count)} накладных — больше ${formatCount(summary.exportMaxLines)}. Выберите период короче.`);
+      return;
+    }
 
     setBusy(action);
     try {
+      // Every line of the filter, fetched now: the act always has the current figures.
+      const allLines = (await getAllPortalLines(filter)) as StatementSourceInvoice[];
+      const totals = sumStatementRows(buildStatementRows(allLines));
+      const statementCustomer: StatementCustomer = {
+        id: summary.customer.id,
+        name: summary.customer.name,
+        phone: summary.customer.phone || undefined,
+        purchasedTotal: totals.amount,
+        paidTotal: totals.paid,
+        debtTotal: totals.balance,
+        statusLabel: '',
+        invoices: allLines,
+        periodLabel,
+        scopeLabel: status === 'debt' ? UNPAID_SCOPE_LABEL : status === 'paid' ? 'только оплаченные' : undefined,
+        currentDebt: overall.balance,
+      };
       if (action === 'download') {
         const { downloadReconciliationPdf } = await import('../utils/print/reconciliationPdf');
         await downloadReconciliationPdf({ customers: [statementCustomer], includeOverview: false });
@@ -218,7 +290,12 @@ export default function MyStatementView() {
     }
   };
 
-  if (isLoading && !statement) {
+  const retry = () => {
+    if (filter) void loadFirst(filter);
+    else void chooseOpeningStatus();
+  };
+
+  if (!summary && isLoading && !loadError) {
     return (
       <div className="app-page-shell min-h-full space-y-3" aria-busy="true">
         {[0, 1, 2].map((index) => (
@@ -228,7 +305,7 @@ export default function MyStatementView() {
     );
   }
 
-  if (loadError && !statement) {
+  if (loadError && !summary) {
     return (
       <div className="app-page-shell min-h-full">
         <div className="mx-auto mt-10 max-w-md rounded-2xl border border-rose-200 bg-rose-50 p-5 text-center">
@@ -236,7 +313,7 @@ export default function MyStatementView() {
           <p className="mt-2 text-sm font-semibold text-rose-800">{loadError}</p>
           <button
             type="button"
-            onClick={loadStatement}
+            onClick={retry}
             className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white active:scale-[0.97]"
           >
             <RefreshCw size={14} />
@@ -256,13 +333,13 @@ export default function MyStatementView() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 lg:text-2xl">Акт сверки</h1>
-            <p className="mt-0.5 truncate text-xs text-slate-500">{statement?.customer.name}</p>
+            <p className="mt-0.5 truncate text-xs text-slate-500">{summary?.customer.name}</p>
           </div>
           <StatementActionButtons
             busy={busy}
             onDownload={() => handleAction('download')}
             onPrint={() => handleAction('print')}
-            disabled={visibleRows.length === 0}
+            disabled={!summary || visibleTotals.count === 0}
             downloadLabel="Скачать акт PDF"
             printLabel="Печать"
             className="[&>button]:flex-1 sm:[&>button]:flex-none"
@@ -346,9 +423,10 @@ export default function MyStatementView() {
                   type="button"
                   aria-pressed={status === option.key}
                   onClick={() => setStatus(option.key)}
+                  disabled={!status}
                   className={chipClass(status === option.key)}
                 >
-                  {option.label} <span className="opacity-70">({statusCounts[option.key as 'all' | 'debt' | 'paid']})</span>
+                  {option.label} <span className="opacity-70">({statusCounts[option.key]})</span>
                 </button>
               ))}
             </div>
@@ -390,29 +468,56 @@ export default function MyStatementView() {
             </div>
           </div>
           <p className="text-[11px] text-slate-500">
-            Накладных: {visibleRows.length} · {periodLabel}. В PDF попадёт ровно этот список.
+            Накладных: {formatCount(visibleTotals.count)} · {periodLabel}. В PDF попадёт ровно этот список.
           </p>
+          {loadError && (
+            <p role="alert" className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {loadError}
+              <button type="button" onClick={retry} className="shrink-0 font-semibold underline">Повторить</button>
+            </p>
+          )}
         </div>
 
-        {/* Invoices */}
-        {visibleRows.length === 0 ? (
+        {/* Invoices: newest first, a page at a time */}
+        {isLoading && rows.length === 0 ? (
+          <div className="space-y-2" aria-busy="true">
+            {[0, 1].map((index) => (
+              <div key={index} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-10 text-center">
             <FileText className="mx-auto text-slate-300" size={28} />
             <p className="mt-2 text-sm font-semibold text-slate-700">Накладных нет</p>
             <p className="mt-1 text-xs text-slate-500">Измените период или фильтр.</p>
           </div>
         ) : (
-          <ul className="space-y-2">
-            {[...visibleRows].reverse().map((row) => (
-              <InvoiceCard
-                key={row.id}
-                row={row}
-                invoice={invoicesById.get(row.id)}
-                isExpanded={expandedId === row.id}
-                onToggle={() => setExpandedId((current) => (current === row.id ? null : row.id))}
-              />
-            ))}
-          </ul>
+          <div className={clsx('space-y-2 transition-opacity', isLoading && 'opacity-60')} aria-busy={isLoading}>
+            <ul className="space-y-2">
+              {rows.map((row) => (
+                <InvoiceCard
+                  key={row.id}
+                  row={row}
+                  details={details[row.id]}
+                  isExpanded={expandedId === row.id}
+                  onToggle={() => toggleInvoice(row.id)}
+                  onRetry={() => void loadDetails(row.id)}
+                />
+              ))}
+            </ul>
+            {hasMore && (
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={isLoadingMore}
+                aria-busy={isLoadingMore}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-semibold text-slate-700 shadow-xs transition-all hover:bg-slate-50 active:scale-[0.99] disabled:opacity-70"
+              >
+                {isLoadingMore && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+                {isLoadingMore ? 'Загрузка…' : `Показать ещё (показано ${formatCount(rows.length)} из ${formatCount(visibleTotals.count)})`}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -421,15 +526,18 @@ export default function MyStatementView() {
 
 function InvoiceCard({
   row,
-  invoice,
+  details,
   isExpanded,
   onToggle,
+  onRetry,
 }: {
   row: StatementRow;
-  invoice?: PortalStatementInvoice;
+  details?: DetailsState;
   isExpanded: boolean;
   onToggle: () => void;
+  onRetry: () => void;
 }) {
+  const invoice = details?.state === 'ready' ? details.invoice : undefined;
   // Goods-return adjustments are shown under «Возвраты», not as payments; a reversal stays.
   const payments = (invoice?.paymentEvents || []).filter((payment) => !isGoodsReturnPaymentAdjustment(payment));
   return (
@@ -473,6 +581,17 @@ function InvoiceCard({
         )}
       </button>
 
+      {isExpanded && details?.state === 'loading' && (
+        <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/60 p-3 text-xs text-slate-500 sm:p-4">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Загрузка товаров и оплат…
+        </div>
+      )}
+      {isExpanded && details?.state === 'error' && (
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-rose-50 p-3 text-xs text-rose-700 sm:p-4">
+          Не удалось загрузить накладную
+          <button type="button" onClick={onRetry} className="font-semibold underline">Повторить</button>
+        </div>
+      )}
       {isExpanded && invoice && (
         <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-3 sm:p-4">
           <div>

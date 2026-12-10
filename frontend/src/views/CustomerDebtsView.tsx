@@ -6,7 +6,7 @@ import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 import { Badge, Card } from '../components/UI';
 import PaginationControls from '../components/common/PaginationControls';
-import { getCustomerHistory, getCustomers } from '../api/customers.api';
+import { getCustomers, getCustomersStatementLines } from '../api/customers.api';
 import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { getWarehouses } from '../api/warehouses.api';
 import { formatCount, formatMoney, toLocalDateKey } from '../utils/format';
@@ -41,11 +41,9 @@ import {
   type StatementCustomer,
   type StatementSourceInvoice,
 } from '../utils/customerStatement';
-import { allSettledWithConcurrency } from '../utils/async';
 
 const pageSize = 10;
 const PAYMENT_EPSILON = 0.01;
-const HISTORY_FETCH_CONCURRENCY = 6;
 
 type DebtFilter = 'all' | 'paid' | 'partial' | 'unpaid';
 
@@ -317,27 +315,20 @@ export default function CustomerDebtsView() {
 
     let isCancelled = false;
 
+    // One request for the whole visible page.
     const fetchVisibleHistories = async () => {
-      const results = await Promise.allSettled(
-        paginatedCustomers.map(async (customer) => ({
-          customerId: customer.id,
-          invoices: (await getCustomerHistory(customer.id, { warehouseId: selectedWarehouseId })) as StatementInvoice[],
-        })),
-      );
-
-      if (isCancelled) {
-        return;
+      try {
+        const lines = await getCustomersStatementLines(
+          paginatedCustomers.map((customer) => customer.id),
+          { warehouseId: selectedWarehouseId },
+        );
+        if (isCancelled) {
+          return;
+        }
+        setCustomerHistories((prev) => ({ ...prev, ...(lines as Record<number, StatementInvoice[]>) }));
+      } catch {
+        // The rows keep the list's own totals until the next refresh.
       }
-
-      setCustomerHistories((prev) => {
-        const next = { ...prev };
-        results.forEach((result) => {
-          if (result.status === 'fulfilled') {
-            next[result.value.customerId] = Array.isArray(result.value.invoices) ? result.value.invoices : [];
-          }
-        });
-        return next;
-      });
     };
 
     fetchVisibleHistories();
@@ -411,25 +402,19 @@ export default function CustomerDebtsView() {
       const selectedFilter =
         statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label || 'Все';
       const selectedSort = sortOptions.find((option) => option.value === statementSort)?.label || 'Сортировка';
-      // The same warehouse as the list on screen, so the act and the page show the same figures.
-      const histories = await allSettledWithConcurrency(statementCustomers, HISTORY_FETCH_CONCURRENCY, async (customer) => ({
-        customerId: customer.id,
-        invoices: (await getCustomerHistory(customer.id, { warehouseId: selectedWarehouseId })) as StatementInvoice[],
-      }));
-
-      const failedCount = histories.filter((result) => result.status === 'rejected').length;
-      if (failedCount > 0) {
-        // A statement missing some customers' invoices would be wrong, not just incomplete.
-        toast.error(`Не удалось загрузить накладные ${formatCount(failedCount)} клиентов. Попробуйте ещё раз.`);
+      // All customers' invoice lines in one request per 200 customers, for the same warehouse
+      // as the list on screen. If any part fails the act is not made: a statement missing some
+      // customers' invoices would be wrong, not just incomplete.
+      let historyByCustomerId: Record<number, StatementInvoice[]>;
+      try {
+        historyByCustomerId = (await getCustomersStatementLines(
+          statementCustomers.map((customer) => customer.id),
+          { warehouseId: selectedWarehouseId },
+        )) as Record<number, StatementInvoice[]>;
+      } catch {
+        toast.error('Не удалось загрузить накладные клиентов. Попробуйте ещё раз.');
         return;
       }
-
-      const historyByCustomerId = histories.reduce<Record<number, StatementInvoice[]>>((acc, result) => {
-        if (result.status === 'fulfilled') {
-          acc[result.value.customerId] = Array.isArray(result.value.invoices) ? result.value.invoices : [];
-        }
-        return acc;
-      }, {});
 
       const printableCustomers: StatementCustomer[] = statementCustomers
         .map((customer) => {

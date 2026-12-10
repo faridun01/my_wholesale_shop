@@ -3,7 +3,9 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 vi.mock('../db/prisma.js', () => ({
   default: {
     customer: { findUnique: vi.fn() },
-    invoice: { findMany: vi.fn() },
+    invoice: { findMany: vi.fn(), findFirst: vi.fn() },
+    warehouse: { findMany: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -30,6 +32,8 @@ const getHandler = (router: any, method: string, path: string) => {
   return stack[stack.length - 1].handle;
 };
 
+const customerUser = { id: 3, role: 'CUSTOMER', customerId: 5 };
+
 let portalRouter: any;
 let prisma: any;
 
@@ -42,58 +46,46 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('customer portal statement', () => {
-  it('refuses staff accounts', async () => {
-    const res = createMockResponse();
-    await getHandler(portalRouter, 'get', '/statement')({ user: { id: 1, role: 'ADMIN', customerId: null }, query: {} }, res, vi.fn());
-    expect(res.statusCode).toBe(403);
-    expect(prisma.invoice.findMany).not.toHaveBeenCalled();
+describe('customer portal access', () => {
+  it.each(['/statement/summary', '/statement/lines'])('%s refuses staff and unlinked customer accounts', async (path) => {
+    for (const user of [{ id: 1, role: 'ADMIN', customerId: null }, { id: 2, role: 'CUSTOMER', customerId: null }]) {
+      const res = createMockResponse();
+      await getHandler(portalRouter, 'get', path)({ user, query: {} }, res, vi.fn());
+      expect(res.statusCode).toBe(403);
+    }
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.customer.findUnique).not.toHaveBeenCalled();
   });
 
-  it('refuses a customer account not linked to a customer', async () => {
+  it.each([
+    { status: 'everything' },
+    { from: '2026-12-10', to: '2026-12-01' },
+    { from: '10.12.2026' },
+    { warehouseId: 'abc' },
+  ])('rejects a bad filter %o before touching the database', async (query) => {
     const res = createMockResponse();
-    await getHandler(portalRouter, 'get', '/statement')({ user: { id: 2, role: 'CUSTOMER', customerId: null }, query: {} }, res, vi.fn());
-    expect(res.statusCode).toBe(403);
-    expect(prisma.invoice.findMany).not.toHaveBeenCalled();
+    await getHandler(portalRouter, 'get', '/statement/lines')({ user: customerUser, query }, res, vi.fn());
+    expect(res.statusCode).toBe(400);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('reads only the linked customer, ignores an id in the request, and never selects cost prices', async () => {
-    prisma.customer.findUnique.mockResolvedValue({ id: 5, name: 'Клиент', phone: null, companyName: null });
-    prisma.invoice.findMany.mockResolvedValue([
-      {
-        id: 10,
-        createdAt: new Date('2026-11-01T10:00:00Z'),
-        totalAmount: 1000,
-        discount: 0,
-        netAmount: 1000,
-        paidAmount: 0,
-        returnedAmount: 0,
-        status: 'partial',
-        warehouse: { id: 1, name: 'Склад' },
-        items: [],
-        // a payment of 400 and a reversed payment of 300: 400 is applied, 600 owed
-        payments: [
-          { id: 1, amount: 400, method: 'cash', returnId: null, reversalOfId: null, createdAt: new Date() },
-          { id: 2, amount: 300, method: 'cash', returnId: null, reversalOfId: null, createdAt: new Date() },
-          { id: 3, amount: -300, method: 'cash', returnId: null, reversalOfId: 2, createdAt: new Date() },
-        ],
-        returns: [],
-      },
-    ]);
-
+  it('looks an invoice up only among the linked customer\'s, and calls another\'s "not found"', async () => {
+    prisma.invoice.findFirst.mockResolvedValue(null);
     const res = createMockResponse();
-    await getHandler(portalRouter, 'get', '/statement')(
-      { user: { id: 3, role: 'CUSTOMER', customerId: 5 }, query: { customerId: '99' }, params: { id: '99' } },
+    await getHandler(portalRouter, 'get', '/invoices/:id')(
+      { user: customerUser, params: { id: '77' }, query: { customerId: '99' } },
       res,
       vi.fn(),
     );
+    expect(res.statusCode).toBe(404);
+    expect(prisma.invoice.findFirst.mock.calls[0][0].where).toEqual({ id: 77, customerId: 5, cancelled: false });
+  });
 
-    expect(res.statusCode).toBe(200);
-    expect(prisma.invoice.findMany.mock.calls[0][0].where).toEqual({ customerId: 5, cancelled: false });
-    expect(JSON.stringify(prisma.invoice.findMany.mock.calls[0][0].select)).not.toContain('costPrice');
-    const [invoice] = res.body.invoices;
-    expect(invoice.balancePaidAmount).toBe(400);
-    expect(invoice.invoiceBalance).toBe(600);
-    expect(res.headers['Cache-Control']).toBe('private, no-store');
+  it('never selects cost prices or staff accounts for an invoice', async () => {
+    prisma.invoice.findFirst.mockResolvedValue(null);
+    await getHandler(portalRouter, 'get', '/invoices/:id')({ user: customerUser, params: { id: '1' }, query: {} }, createMockResponse(), vi.fn());
+    const select = JSON.stringify(prisma.invoice.findFirst.mock.calls[0][0].select);
+    expect(select).not.toContain('costPrice');
+    expect(select).not.toContain('user');
   });
 });

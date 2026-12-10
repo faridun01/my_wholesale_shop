@@ -1,4 +1,4 @@
-import { statementInvoiceAmounts } from '../services/customer-statement.service.js';
+import { STATEMENT_LINES_MAX_CUSTOMERS, getStatementLines, statementInvoiceAmounts } from '../services/customer-statement.service.js';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma.js';
@@ -549,6 +549,32 @@ router.get('/:id/returns', async (req: AuthRequest, res, next) => {
         };
       }),
     );
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Invoice lines of many customers at once (?ids=1,2,3&warehouseId=): the debts page and its
+// act load them in one request instead of one per customer. Administrators only — acts and
+// the debts page are an administrator's documents.
+router.get('/statement-lines', async (req: AuthRequest, res, next) => {
+  try {
+    const access = await getAccessContext(req);
+    if (!access.isAdmin) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const ids = [...new Set(String(req.query.ids || '').split(',').map(Number))].filter(
+      (id) => Number.isSafeInteger(id) && id > 0,
+    );
+    if (ids.length > STATEMENT_LINES_MAX_CUSTOMERS) {
+      return res.status(400).json({ error: `Не больше ${STATEMENT_LINES_MAX_CUSTOMERS} клиентов за запрос` });
+    }
+    if (!ids.length) {
+      return res.json({});
+    }
+    const warehouseId = getScopedWarehouseId(access, req.query.warehouseId || req.query.warehouse_id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(await getStatementLines(ids, warehouseId));
   } catch (error) {
     next(error);
   }

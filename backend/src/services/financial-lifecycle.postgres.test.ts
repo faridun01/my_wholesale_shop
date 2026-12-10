@@ -488,40 +488,119 @@ suite('full financial lifecycle through the real routes', () => {
     });
     expect(sale.status).toBe(201);
     const invoiceId = sale.data.id;
-    const { getCustomerPortalStatement } = await import('./customer-statement.service.js');
+    const { getPortalLines, getPortalSummary } = await import('./customer-statement.service.js');
 
     // What every act is built from: the invoice history, the customer list, the portal.
     const sources = async () => {
       const history = (await call('GET', `/customers/${buyerId}/history`)).data as any[];
       const list = (await call('GET', '/customers?limit=1000')).data as any[];
-      const portal = await getCustomerPortalStatement(buyerId);
+      const portalLines = await getPortalLines(buyerId, { status: 'all' }, { skip: 0, take: 50 });
+      const portalSummary = await getPortalSummary(buyerId, { status: 'all' });
+      const bulk = (await call('GET', `/customers/statement-lines?ids=${buyerId}&warehouseId=${warehouseId}`)).data;
       const line = history.find((invoice) => invoice.id === invoiceId);
       const listed = list.find((customer) => customer.id === buyerId);
+      const bulkLine = bulk[buyerId].find((invoice: any) => invoice.id === invoiceId);
+      // The bulk lines (debts page and its act) carry exactly the history's amounts.
+      expect([money(bulkLine.invoiceBalance), money(bulkLine.balancePaidAmount), bulkLine.status]).toEqual([
+        money(line.invoiceBalance),
+        money(line.balancePaidAmount),
+        line.status,
+      ]);
       return {
         historyBalance: money(line.invoiceBalance),
         historyPaid: money(line.balancePaidAmount),
         status: line.status,
         listBalance: money(listed.balance),
         listPaid: money(listed.total_paid),
-        portalBalance: money(portal!.invoices.find((invoice: any) => invoice.id === invoiceId)!.invoiceBalance),
+        portalBalance: money(portalLines.rows.find((invoice: any) => invoice.id === invoiceId)!.invoiceBalance),
+        // Database totals of the portal (debt today) equal the sum of its lines.
+        portalDebtToday: money(portalSummary!.overall.balance),
       };
     };
 
-    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100 });
+    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100, portalDebtToday: 100 });
+
+    // The bulk route: administrators only, bounded, and scoped to the requested warehouse.
+    const asSeller = await fetch(`${baseUrl}/customers/statement-lines?ids=${buyerId}`, { headers: { Authorization: `Bearer ${token}`, 'x-test-role': 'SELLER' } });
+    expect(asSeller.status).toBe(403);
+    const tooMany = Array.from({ length: 301 }, (_, i) => i + 1).join(',');
+    expect((await call('GET', `/customers/statement-lines?ids=${tooMany}`)).status).toBe(400);
+    expect((await call('GET', `/customers/statement-lines?ids=${buyerId}&warehouseId=${warehouseId + 100000}`)).data[buyerId]).toBeUndefined();
+    expect((await call('GET', '/customers/statement-lines?ids=')).data).toEqual({});
 
     const payment = await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 40, method: 'cash', idempotency_key: key() });
     expect(payment.status).toBe(201);
-    expect(await sources()).toEqual({ historyBalance: 60, historyPaid: 40, status: 'partial', listBalance: 60, listPaid: 40, portalBalance: 60 });
+    expect(await sources()).toEqual({ historyBalance: 60, historyPaid: 40, status: 'partial', listBalance: 60, listPaid: 40, portalBalance: 60, portalDebtToday: 60 });
 
     expect((await call('DELETE', `/payments/${payment.data.id}`)).status).toBe(200);
-    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100 });
+    expect(await sources()).toEqual({ historyBalance: 100, historyPaid: 0, status: 'unpaid', listBalance: 100, listPaid: 0, portalBalance: 100, portalDebtToday: 100 });
 
     expect((await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 100, method: 'cash', idempotency_key: key() })).status).toBe(201);
-    expect(await sources()).toEqual({ historyBalance: 0, historyPaid: 100, status: 'paid', listBalance: 0, listPaid: 100, portalBalance: 0 });
+    expect(await sources()).toEqual({ historyBalance: 0, historyPaid: 100, status: 'paid', listBalance: 0, listPaid: 100, portalBalance: 0, portalDebtToday: 0 });
 
     // Paying past the debt is refused and changes nothing.
     expect((await call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyerId, amount: 1, method: 'cash', idempotency_key: key() })).status).toBe(400);
     expect((await sources()).historyPaid).toBe(100);
+  });
+
+  it('filters, pages and totals the customer portal in the database, and shows only the customer\'s own invoices', async () => {
+    const { getPortalInvoice, getPortalLines, getPortalSummary } = await import('./customer-statement.service.js');
+    const ownerId = (await db.customer.create({ data: { name: `Portal ${crypto.randomUUID()}` } })).id;
+    const strangerId = (await db.customer.create({ data: { name: `Portal other ${crypto.randomUUID()}` } })).id;
+    const product = await newProduct(10);
+    expect((await restock(product, 100, 4)).status).toBe(200);
+    const sellTo = async (buyer: number, quantity: number) => {
+      const sale = await call('POST', '/invoices', {
+        customerId: buyer, warehouseId, items: [{ productId: product, quantity, sellingPrice: '10', discount: 0 }], discount: 0, paidAmount: 0, idempotencyKey: key(),
+      });
+      expect(sale.status).toBe(201);
+      return sale.data.id as number;
+    };
+    // January 100 unpaid, February 200 paid in full, today 300 with 50 paid.
+    const january = await sellTo(ownerId, 10);
+    const february = await sellTo(ownerId, 20);
+    const today = await sellTo(ownerId, 30);
+    const foreign = await sellTo(strangerId, 5);
+    await db.invoice.update({ where: { id: january }, data: { createdAt: new Date(2026, 0, 15, 12) } });
+    await db.invoice.update({ where: { id: february }, data: { createdAt: new Date(2026, 1, 10, 12) } });
+    const payTo = (invoiceId: number, buyer: number, amount: number) =>
+      call('POST', '/payments', { invoice_id: invoiceId, customer_id: buyer, amount, method: 'cash', idempotency_key: key() });
+    expect((await payTo(february, ownerId, 200)).status).toBe(201);
+    expect((await payTo(today, ownerId, 50)).status).toBe(201);
+
+    const all = { status: 'all' as const };
+    const page = { skip: 0, take: 50 };
+    const ids = async (filter: Parameters<typeof getPortalLines>[1], p = page) => (await getPortalLines(ownerId, filter, p)).rows.map((row: any) => row.id);
+
+    const summary = await getPortalSummary(ownerId, all);
+    expect([summary!.overall.count, summary!.overall.amount, summary!.overall.paid, summary!.overall.balance]).toEqual([3, 600, 250, 350]);
+    expect(summary!.counts).toEqual({ all: 3, debt: 2, paid: 1 });
+    expect(summary!.warehouses.map((w) => w.id)).toEqual([warehouseId]);
+
+    expect(await ids(all)).toEqual([today, february, january]);
+    expect(await ids({ status: 'debt' })).toEqual([today, january]);
+    expect(await ids({ status: 'paid' })).toEqual([february]);
+    expect(await ids({ status: 'all', from: '2026-02-01', to: '2026-02-28' })).toEqual([february]);
+    expect((await getPortalSummary(ownerId, { status: 'all', from: '2026-02-01', to: '2026-02-28' }))!.counts).toEqual({ all: 1, debt: 0, paid: 1 });
+    expect(await ids({ status: 'all', warehouseId: warehouseId + 100000 })).toEqual([]);
+
+    // Paging: one at a time, newest first, nothing lost or repeated.
+    const paged = [0, 1, 2, 3].map((skip) => ids(all, { skip, take: 1 }));
+    expect((await Promise.all(paged)).flat()).toEqual([today, february, january]);
+    expect((await getPortalLines(ownerId, all, { skip: 0, take: 1 })).total).toBe(3);
+
+    // The database totals are the sum of the lines (the PDF is built from the lines).
+    const debtLines = (await getPortalLines(ownerId, { status: 'debt' }, page)).rows as any[];
+    const debtTotals = (await getPortalSummary(ownerId, { status: 'debt' }))!.period;
+    expect(addMoney(...debtLines.map((row) => row.invoiceBalance))).toBe(debtTotals.balance);
+    expect(debtTotals.balance).toBe(350);
+
+    // Another customer's invoice is never shown; one's own comes with goods, without cost prices.
+    expect(await getPortalInvoice(ownerId, foreign)).toBeNull();
+    expect(await ids(all)).not.toContain(foreign);
+    const own = await getPortalInvoice(ownerId, today);
+    expect([own!.items.length, money(own!.invoiceBalance), own!.paymentEvents.length]).toEqual([1, 250, 1]);
+    expect(JSON.stringify(own)).not.toContain('costPrice');
   });
 
   it('counts old goods-return offsets as received money in staff totals', async () => {
