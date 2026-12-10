@@ -47,9 +47,12 @@ const PrivateRoute = ({ children }: { children: React.ReactNode }) => {
   return hasStoredSession() ? <>{children}</> : <Navigate to="/login" />;
 };
 
-const AdminRoute = ({ children }: { children: React.ReactNode }) => {
+// Every guard reads the signed-in user when its route renders, never once in App's own
+// render: signing in navigates without reloading App, so a value computed there would still
+// describe the signed-out state and keep redirecting an administrator.
+const AdminRoute = ({ children, fallback = '/pos' }: { children: React.ReactNode; fallback?: string }) => {
   const user = getCurrentUser();
-  return isAdminUser(user) ? <>{children}</> : <Navigate to="/pos" replace />;
+  return isAdminUser(user) ? <>{children}</> : <Navigate to={fallback} replace />;
 };
 
 const StaffRoute = ({ children }: { children: React.ReactNode }) => {
@@ -267,7 +270,9 @@ export default function App() {
             path="/customers/debts"
             element={
               <StaffRoute>
-                {isAdminUser(getCurrentUser()) ? <CustomerDebtsView /> : <Navigate to="/customers" replace />}
+                <AdminRoute fallback="/customers">
+                  <CustomerDebtsView />
+                </AdminRoute>
               </StaffRoute>
             }
           />

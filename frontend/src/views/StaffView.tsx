@@ -109,7 +109,6 @@ export default function StaffView() {
       <div className="min-h-screen space-y-3.5 sm:space-y-4 lg:rounded-[28px] lg:bg-[#f4f5fb] lg:p-5">
         <PageHeader
           title="Сотрудники"
-          description="Кто сколько оформил накладных, на какую сумму и сколько из этого оплачено"
           badges={
             data ? (
               <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-500">{data.staff.length}</span>
@@ -295,13 +294,6 @@ export default function StaffView() {
               </table>
             </div>
           </>
-        )}
-
-        {data && data.totals.invoicesCount > 0 && (
-          <p className="px-1 text-[11px] text-slate-400">
-            Всего собрано {formatPercentValue(data.totals.collectionRate)} от продаж. Отменённые накладные не учитываются.
-            {' '}«Оплачено» — оплаты по накладным, которые продал сотрудник; «Принял» — деньги, которые он сам принял от клиентов за период по любым накладным.
-          </p>
         )}
       </div>
 

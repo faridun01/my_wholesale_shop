@@ -32,8 +32,7 @@ import { useCustomerFinanceRefresh } from '../api/customerFinanceEvents';
 import { formatCount, formatMoney, formatTransactionReason, toLocalDateKey } from '../utils/format';
 import { formatProductName } from '../utils/productName';
 import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
-import StatementExportDialog, { StatementExportTrigger } from '../components/common/StatementExportDialog';
-import { compareCustomersForSort, customerSortOptions, type CustomerSortMode, type DebtCustomer } from '../utils/customerDebt';
+import { compareCustomersForSort, type DebtCustomer } from '../utils/customerDebt';
 import {
   UNPAID_SCOPE_LABEL,
   onlyUnpaidInvoices,
@@ -120,8 +119,6 @@ function CustomerManagementView() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [reconciliationBusy, setReconciliationBusy] = useState<{ key: string; action: StatementAction } | null>(null);
-  const [isAllActDialogOpen, setIsAllActDialogOpen] = useState(false);
-  const [allActSort, setAllActSort] = useState<CustomerSortMode>('debt');
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
   const PAYMENT_EPSILON = CUSTOMER_PAYMENT_EPSILON;
 
@@ -501,12 +498,12 @@ function CustomerManagementView() {
       // Reloaded at the moment of the act so the latest payments are in it.
       const freshCustomers = await fetchCustomers();
       if (!freshCustomers) return;
-      // In the order chosen in the dialog.
+      // Largest debt first (the same order as «Сначала должники» on the debts page).
       const debtors = freshCustomers
         .filter((customer) => Number(customer.balance || 0) > PAYMENT_EPSILON)
-        .sort((a, b) => compareCustomersForSort(a as unknown as DebtCustomer, b as unknown as DebtCustomer, allActSort))
+        .sort((a, b) => compareCustomersForSort(a as unknown as DebtCustomer, b as unknown as DebtCustomer, 'debt'))
         .map((customer) => buildReconciliationCustomer(customer, []));
-      const sortLabel = customerSortOptions.find((option) => option.value === allActSort)?.label || '';
+      const sortLabel = 'Сначала наибольший долг';
 
       if (debtors.length === 0) {
         toast.error('Нет должников для акта сверки');
@@ -522,7 +519,6 @@ function CustomerManagementView() {
           fileName: `Акт_сверки_должники_${toLocalDateKey(new Date())}`,
         });
         toast.success('Акт сверки скачан');
-        setIsAllActDialogOpen(false);
         return;
       }
 
@@ -535,27 +531,12 @@ function CustomerManagementView() {
       });
       if (!result.ok) {
         toast.error('Не удалось подготовить акт сверки');
-      } else {
-        setIsAllActDialogOpen(false);
       }
     } catch {
       toast.error('Не удалось подготовить акт сверки');
     } finally {
       setReconciliationBusy(null);
     }
-  };
-
-  const debtorCustomers = useMemo(
-    () => customers.filter((customer) => Number(customer.balance || 0) > PAYMENT_EPSILON),
-    [customers, PAYMENT_EPSILON],
-  );
-
-  const openAllActDialog = () => {
-    if (debtorCustomers.length === 0) {
-      toast.error('Нет должников для акта сверки');
-      return;
-    }
-    setIsAllActDialogOpen(true);
   };
 
   const reconciliationBusyFor = (key: string) =>
@@ -594,11 +575,13 @@ function CustomerManagementView() {
           </div>
           <div className="flex items-center gap-3">
             {isAdmin && (
-              <StatementExportTrigger
-                onClick={openAllActDialog}
-                isActive={isAllActDialogOpen}
-                disabled={customers.length === 0}
-                label="Акт должников"
+              <StatementActionButtons
+                busy={reconciliationBusyFor('all')}
+                onPrint={() => void handleAllReconciliation('print')}
+                onDownload={() => void handleAllReconciliation('download')}
+                disabled={customers.length === 0 || (reconciliationBusy !== null && reconciliationBusy.key !== 'all')}
+                printLabel="Печать акта сверки"
+                downloadLabel="Скачать акт сверки"
               />
             )}
             <button
@@ -631,12 +614,12 @@ function CustomerManagementView() {
 
           <div className="flex items-center gap-1.5">
             {isAdmin && (
-              <StatementExportTrigger
-                compact
-                onClick={openAllActDialog}
-                isActive={isAllActDialogOpen}
-                disabled={customers.length === 0}
-                label="Акт"
+              <StatementActionButtons
+                variant="compact"
+                busy={reconciliationBusyFor('all')}
+                onDownload={() => void handleAllReconciliation('download')}
+                disabled={customers.length === 0 || (reconciliationBusy !== null && reconciliationBusy.key !== 'all')}
+                downloadLabel="Акт PDF"
               />
             )}
             <button
@@ -844,27 +827,6 @@ function CustomerManagementView() {
             pageSize={pageSize}
             onPageChange={setCurrentPage}
           />
-
-        {isAdmin && (
-          <StatementExportDialog
-            isOpen={isAllActDialogOpen}
-            onClose={() => setIsAllActDialogOpen(false)}
-            title="Акт сверки должников"
-            summary={
-              <>
-                В акт попадут <strong>{debtorCustomers.length}</strong> должников. Общий долг:{' '}
-                <strong>{formatMoney(debtorCustomers.reduce((sum, customer) => decimal(sum).plus(decimal(customer.balance || 0)).toNumber(), 0))}</strong>
-              </>
-            }
-            sortOptions={customerSortOptions}
-            sortValue={allActSort}
-            onSortChange={setAllActSort}
-            busy={reconciliationBusyFor('all')}
-            onPrint={() => handleAllReconciliation('print')}
-            onDownload={() => handleAllReconciliation('download')}
-            disabled={reconciliationBusy !== null && reconciliationBusy.key !== 'all'}
-          />
-        )}
 
         <ConfirmationModal
           isOpen={showDeleteConfirm}

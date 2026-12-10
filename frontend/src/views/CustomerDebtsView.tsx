@@ -27,8 +27,7 @@ import {
   type DebtCustomer,
 } from '../utils/customerDebt';
 import { printCustomerReconciliationBatch } from '../utils/print/customerInvoicePrint';
-import { type StatementAction } from '../components/common/StatementActionButtons';
-import StatementExportDialog, { StatementExportTrigger } from '../components/common/StatementExportDialog';
+import StatementActionButtons, { type StatementAction } from '../components/common/StatementActionButtons';
 import {
   UNPAID_SCOPE_LABEL,
   buildStatementRow,
@@ -111,8 +110,6 @@ export default function CustomerDebtsView() {
   const [sortBy, setSortBy] = useState<SortMode>('debt');
   const [currentPage, setCurrentPage] = useState(1);
   const [statementBusy, setStatementBusy] = useState<StatementAction | null>(null);
-  const [isStatementDialogOpen, setIsStatementDialogOpen] = useState(false);
-  const [statementSort, setStatementSort] = useState<SortMode>('debt');
   const [customerHistories, setCustomerHistories] = useState<Record<number, StatementInvoice[]>>({});
 
   const handleWarehouseSelect = (id: string) => {
@@ -213,18 +210,23 @@ export default function CustomerDebtsView() {
     [customersWithPurchases],
   );
 
-  const sortedCustomers = useMemo(() => {
-    return [...filteredCustomers].sort((a, b) => {
-      if (statusFilter !== 'all') {
-        const matchingInvoiceDiff = getCustomerInvoicesByStatus(b, statusFilter) - getCustomerInvoicesByStatus(a, statusFilter);
-        if (matchingInvoiceDiff !== 0) {
-          return matchingInvoiceDiff;
-        }
+  // The page's order, used for the list and for the act alike: on a status tab, customers
+  // with more invoices of that status first, then the chosen sort.
+  const comparePageOrder = (a: DebtCustomer, b: DebtCustomer) => {
+    if (statusFilter !== 'all') {
+      const matchingInvoiceDiff = getCustomerInvoicesByStatus(b, statusFilter) - getCustomerInvoicesByStatus(a, statusFilter);
+      if (matchingInvoiceDiff !== 0) {
+        return matchingInvoiceDiff;
       }
+    }
+    return compareCustomersForSort(a, b, sortBy);
+  };
 
-      return compareCustomersForSort(a, b, sortBy);
-    });
-  }, [filteredCustomers, sortBy, statusFilter]);
+  const sortedCustomers = useMemo(
+    () => [...filteredCustomers].sort(comparePageOrder),
+    // comparePageOrder reads exactly statusFilter and sortBy
+    [filteredCustomers, sortBy, statusFilter],
+  );
 
   const summary = useMemo(() => {
     if (statusFilter === 'all') {
@@ -365,20 +367,6 @@ export default function CustomerDebtsView() {
   // exactly the customers they show.
   const pickStatementCandidates = (list: DebtCustomer[]) =>
     statusFilter === 'all' ? list.filter((customer) => getCustomerDebtTotal(customer) > PAYMENT_EPSILON) : list;
-  const statementCandidates = useMemo(
-    () => pickStatementCandidates(filteredCustomers),
-    [filteredCustomers, statusFilter],
-  );
-
-  const openStatementDialog = () => {
-    if (statementCandidates.length === 0) {
-      toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
-      return;
-    }
-    // Starts from the page's order; changing it here affects the act only.
-    setStatementSort(sortBy);
-    setIsStatementDialogOpen(true);
-  };
 
   const handleStatement = async (action: StatementAction) => {
     if (!isAdmin || statementBusy) return;
@@ -386,12 +374,10 @@ export default function CustomerDebtsView() {
     setStatementBusy(action);
     try {
       // Reloaded at the moment of the act so payments made a minute ago are in it, with the
-      // same search, tab and warehouse as the page; in the order chosen in the dialog.
+      // same search, tab, warehouse and order as the page.
       const freshCustomers = await fetchCustomers();
       if (!freshCustomers) return;
-      const statementCustomers = pickStatementCandidates(applyViewFilters(freshCustomers)).sort((a, b) =>
-        compareCustomersForSort(a, b, statementSort),
-      );
+      const statementCustomers = pickStatementCandidates(applyViewFilters(freshCustomers)).sort(comparePageOrder);
 
       if (statementCustomers.length === 0) {
         toast.error(statusFilter === 'all' ? 'Нет должников для акта сверки' : 'Нет клиентов для выгрузки');
@@ -400,7 +386,7 @@ export default function CustomerDebtsView() {
 
       const selectedFilter =
         statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label || 'Все';
-      const selectedSort = sortOptions.find((option) => option.value === statementSort)?.label || 'Сортировка';
+      const selectedSort = sortOptions.find((option) => option.value === sortBy)?.label || 'Сортировка';
       // All customers' invoice lines in one request per 200 customers, for the same warehouse
       // as the list on screen. If any part fails the act is not made: a statement missing some
       // customers' invoices would be wrong, not just incomplete.
@@ -461,7 +447,6 @@ export default function CustomerDebtsView() {
           fileName: `Акт_сверки_${toFileNamePart(selectedFilter)}_${toLocalDateKey(new Date())}`,
         });
         toast.success('Акт сверки скачан');
-        setIsStatementDialogOpen(false);
         return;
       }
 
@@ -473,8 +458,6 @@ export default function CustomerDebtsView() {
 
       if (!result.ok) {
         toast.error('Не удалось подготовить акт сверки');
-      } else {
-        setIsStatementDialogOpen(false);
       }
     } catch {
       toast.error('Не удалось подготовить акт сверки');
@@ -515,10 +498,13 @@ export default function CustomerDebtsView() {
               </div>
             )}
             {isAdmin && (
-              <StatementExportTrigger
-                onClick={openStatementDialog}
-                isActive={isStatementDialogOpen}
+              <StatementActionButtons
+                busy={statementBusy}
+                onPrint={() => void handleStatement('print')}
+                onDownload={() => void handleStatement('download')}
                 disabled={filteredCustomers.length === 0}
+                printLabel="Печать акта сверки"
+                downloadLabel="Скачать акт сверки"
               />
             )}
           </div>
@@ -555,12 +541,12 @@ export default function CustomerDebtsView() {
               </div>
             )}
             {isAdmin && (
-              <StatementExportTrigger
-                compact
-                onClick={openStatementDialog}
-                isActive={isStatementDialogOpen}
+              <StatementActionButtons
+                variant={warehouses.length > 1 ? 'icon' : 'compact'}
+                busy={statementBusy}
+                onDownload={() => void handleStatement('download')}
                 disabled={filteredCustomers.length === 0}
-                label="Акт"
+                downloadLabel="Акт PDF"
               />
             )}
           </div>
@@ -935,33 +921,6 @@ export default function CustomerDebtsView() {
         </div>
       </div>
 
-      {isAdmin && (
-        <StatementExportDialog
-          isOpen={isStatementDialogOpen}
-          onClose={() => setIsStatementDialogOpen(false)}
-          title="Акт сверки"
-          summary={
-            <>
-              {statusFilter === 'all' ? 'Должники' : filterTabs.find((tab) => tab.key === statusFilter)?.label}
-              {' · '}
-              {selectedWarehouseName ? `Склад: ${selectedWarehouseName}` : 'Все склады'}
-              {' · '}
-              клиентов: <strong>{statementCandidates.length}</strong>
-              {searchTerm.trim() ? <> · поиск: «{searchTerm.trim()}»</> : null}
-              <br />
-              {statusFilter === 'all'
-                ? 'Для каждого клиента — лист с неоплаченными накладными.'
-                : 'Для каждого клиента — лист с накладными этого статуса.'}
-            </>
-          }
-          sortOptions={sortOptions}
-          sortValue={statementSort}
-          onSortChange={setStatementSort}
-          busy={statementBusy}
-          onPrint={() => handleStatement('print')}
-          onDownload={() => handleStatement('download')}
-        />
-      )}
     </div>
   );
 }
